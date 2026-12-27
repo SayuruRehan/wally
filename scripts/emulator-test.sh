@@ -171,9 +171,10 @@ adb shell cmd statusbar expand-notifications; shot 15-notification; adb shell cm
 adb shell am start -W -n $APP/.MainActivity; sleep 4
 expect "still once after the inbox scan" "$LIVE" 1
 
-tap Settings; wait_for "You have version $VERSION"; shot 9-settings
+tap Settings; wait_for "Starts on day"; shot 9-settings
 tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 25; sleep 1; shot 16-start-day
 adb shell cat /data/data/$APP/shared_prefs/wally.xml | grep -q 'name="startDay" value="25"'; echo "ok: the month starts on the 25th"
 adb shell input keyevent BACK; sleep 1; tap Home; wait_for "24"; shot 17-home-payday
-adb shell cmd uimode night yes; sleep 1; shot 10-dark
+tap Settings; adb shell input swipe 500 1700 500 400 300; wait_for "You have version $VERSION"
+adb shell cmd uimode night yes; sleep 1; tap Home; shot 10-dark
 echo "All emulator checks passed" | tee out/result.txt
