@@ -15,6 +15,7 @@ A private expense tracker for Android, made for Sri Lanka. Wally reads the SMS a
 <p>
   <img src="docs/screenshots/home.jpg" width="240" alt="Home screen with what's left to spend, a category limit and monthly payments">
   <img src="docs/screenshots/transactions.jpg" width="240" alt="List of transactions grouped by day">
+  <img src="docs/screenshots/trends.jpg" width="240" alt="Trends screen with 12 months of spending and what changed">
   <img src="docs/screenshots/budget.jpg" width="240" alt="Budget screen with income, saving goal and limits">
   <img src="docs/screenshots/monthly.jpg" width="240" alt="Monthly payments, with the next date for each">
 </p>
