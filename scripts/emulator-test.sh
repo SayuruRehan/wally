@@ -156,7 +156,7 @@ adb shell input keyevent BACK; sleep 1
 echo "== Income, saving goal and a limit"
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS
 tap Home; adb shell input swipe 500 700 500 1700 300; sleep 1
-tap "How much can you still spend?"; wait_for "Saving goal"
+for _ in 1 2; do adb shell input swipe 500 600 500 1800 150; done; sleep 2; tap "How much can you still spend?"; wait_for "Saving goal"
 tap "Income"; wait_for "Recent deposits"; shot 11-income; tap "Rupees per month"; adb shell input text 200000; sleep 1; tap Save; sleep 1
 expect "income is saved, for earlier months too" "SELECT once||amountMinor||(month<strftime('%Y-%m','now')) FROM income" "0200000001"
 tap "Saving goal"; tap "Percent of income"; adb shell input text 20; sleep 1; tap Save; sleep 1
@@ -210,7 +210,7 @@ adb push out/year.sql /data/local/tmp/year.sql; adb shell "sqlite3 /data/data/$A
 adb shell am start -W -n $APP/.MainActivity; sleep 3
 tap Trends; wait_for "Average Rs"; wait_for "Eating out up Rs"; wait_for "mostly Uber Eats"; echo "ok: it says what changed and why"; shot 19-trends
 adb shell input swipe 500 1700 500 700 400; shot 20-trends-lower
-adb shell input swipe 500 700 500 1700 300; sleep 1; tap Groceries; sleep 1; shot 21-trends-category
+for _ in 1 2 3; do adb shell input swipe 500 600 500 1800 150; done; sleep 2; tap Groceries; sleep 1; shot 21-trends-category
 
 tap Settings; wait_for "Starts on day"; shot 9-settings
 tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 25; sleep 1; shot 16-start-day
