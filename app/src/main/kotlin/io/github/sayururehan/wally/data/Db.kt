@@ -93,7 +93,7 @@ interface WallyDao {
     @Query("UPDATE txn SET lkrMinor = :lkr, lkrEstimated = 1 WHERE id = :id AND amountMinor = :amount AND (lkrMinor IS NULL OR lkrEstimated)")
     suspend fun setEstimate(id: Long, amount: Long, lkr: Long)
     @Query("UPDATE txn SET lkrMinor = NULL, lkrEstimated = 0 WHERE lkrEstimated") suspend fun clearEstimates()
-    @Query("UPDATE txn SET merchantKey = :new WHERE merchantKey = :old") suspend fun rekey(old: String, new: String)
+    @Query("UPDATE txn SET merchantKey = :to WHERE merchantKey = :from") suspend fun rekey(from: String, to: String)
     @Query("SELECT * FROM rate WHERE day = :day AND currency = :currency") suspend fun rate(day: String, currency: String): Rate?
     @Upsert suspend fun upsert(r: Rate)
 
