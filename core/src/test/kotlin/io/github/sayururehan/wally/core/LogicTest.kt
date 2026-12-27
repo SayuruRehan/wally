@@ -16,6 +16,7 @@ class LogicTest {
         override val merchant: String = "Shop", override val category: Category = Category.OTHER,
         override val currency: String = "LKR", override val lkrMinor: Long? = amountMinor, override val excluded: Boolean = false,
     ) : Spend {
+        override val merchantKey = Merchant.keyOf(merchant)
         override val occurredAt = LocalDate.parse(day).atTime(12, 0).atZone(ZoneId.of("Asia/Colombo")).toInstant().toEpochMilli()
     }
     private fun sum(vararg t: T, today: String = "2026-12-15", month: String = "2026-12", cash: Boolean = true) =
@@ -50,6 +51,13 @@ class LogicTest {
         assertEquals(Merchant("Lakmal Pharmacy", Category.HEALTH), m("LAKMAL PHARMACY COLOMBO 03 LK"))
         assertEquals(Merchant("Nimal", Category.TRANSFERS), m("NIMAL", TxnType.TRANSFER_OUT))
         assertEquals("Colombo", m("COLOMBO").name)
+        assertEquals(Merchant("Cloudflare", Category.SOFTWARE), m("CLOUDFLARE +15550100000 US"))
+        assertEquals(Merchant("ChatGPT", Category.SOFTWARE), m("OPENAI *CHATGPT SUBSCR +15550100000 US"))
+        assertEquals("Some APP", m("SOME APP +15550100000 CA US").name)
+        assertEquals(Merchant("ATM Moratuwa", Category.CASH), m("Moratuwa-------------- Moratuwa----- LK", TxnType.WITHDRAWAL))
+        assertEquals("AWS", m("Amazon web services").name)
+        assertEquals(Merchant("ChatGPT", Category.SOFTWARE), Merchants.refresh("Openai Chatgpt Subscr +15550100000 US", TxnType.PURCHASE))
+        assertEquals("ATM Kandy Branch", Merchants.refresh("ATM Kandy Branch", TxnType.WITHDRAWAL).name)
         assertEquals(m("ABC HARDWARE LK").key, m("Abc  Hardware").key)
     }
     @Test fun money() {

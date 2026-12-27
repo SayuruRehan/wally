@@ -6,10 +6,18 @@ import android.content.pm.PackageManager
 import android.provider.Telephony.Sms
 import androidx.room.withTransaction
 import io.github.sayururehan.wally.core.Banks
+import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.Merchant
 import io.github.sayururehan.wally.core.Merchants
 import io.github.sayururehan.wally.core.ParseResult
 import io.github.sayururehan.wally.core.ParsedTxn
+import io.github.sayururehan.wally.core.Rates
+import io.github.sayururehan.wally.core.TxnType
+import io.github.sayururehan.wally.dayOf
+import io.github.sayururehan.wally.net.RateTable
+import java.io.IOException
 import java.security.MessageDigest
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,6 +29,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
 
     val txns = dao.txns()
     val reviews = dao.reviews()
+    val monthly = dao.monthly()
 
     fun canReadSms() = listOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
         .all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -38,9 +47,23 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         if (dao.seen(hash, sentAt - SAME_MESSAGE_MS, sentAt + SAME_MESSAGE_MS)) return
         dao.insert(SeenSms(hash, sentAt))
         when (result) {
-            is ParseResult.Transaction -> dao.insert(toTxn(result.txn, bank.bankName, sentAt))
+            is ParseResult.Transaction -> record(result.txn, bank.bankName, sentAt)
             else -> dao.insert(Review(sender = sender, body = body, sentAt = sentAt))
         }
+    }
+
+    /**
+     * Saves a parsed message, unless it is a transfer that is already here. One transfer can bring
+     * several messages: an approval code, the code again if it was resent, and maybe a debit notice.
+     */
+    private suspend fun record(p: ParsedTxn, bank: String, sentAt: Long) {
+        val t = toTxn(p, bank, sentAt)
+        if (t.type == TxnType.TRANSFER_OUT) {
+            val window = if (p.beforeApproval) RESENT_CODE_MS else DEBIT_NOTICE_MS
+            val near = dao.transfers(t.amountMinor, t.currency, t.occurredAt - window, t.occurredAt + window)
+            if (near.any { p.beforeApproval || it.merchantKey == ONLINE_TRANSFER_KEY }) return
+        }
+        dao.insert(t)
     }
 
     private suspend fun toTxn(p: ParsedTxn, bank: String, sentAt: Long): Txn {
@@ -49,7 +72,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         return Txn(
             type = p.type, amountMinor = p.amountMinor, currency = p.currency, lkrMinor = p.lkrMinor,
             merchant = rule?.name ?: guess.name, merchantKey = guess.key, category = rule?.category ?: guess.category,
-            occurredAt = p.occurredAt ?: sentAt, account = p.account, bank = bank,
+            occurredAt = p.occurredAt ?: sentAt, account = p.account, bank = bank, excluded = p.ownTransfer,
         )
     }
 
@@ -85,13 +108,65 @@ class Repository(private val context: Context, private val db: WallyDb, private 
             dao.allReviews().forEach { r ->
                 val bank = Banks.forSender(r.sender) ?: return@forEach
                 when (val result = bank.parse(r.body)) {
-                    is ParseResult.Transaction -> { dao.insert(toTxn(result.txn, bank.bankName, r.sentAt)); dao.deleteReview(r.id) }
+                    is ParseResult.Transaction -> { record(result.txn, bank.bankName, r.sentAt); dao.deleteReview(r.id) }
                     ParseResult.Ignored -> dao.deleteReview(r.id)
                     ParseResult.Unrecognised -> Unit
                 }
             }
         }
     }
+
+    /** Applies this version's vendor clean-up to entries saved by an older version. Runs once per version. */
+    suspend fun cleanVendors(version: Int) {
+        if (settings.cleanedBy == version) return
+        writing.withLock {
+            db.withTransaction {
+                // Older versions kept support numbers in the name, and so in the key that rules match on.
+                dao.allRules().forEach { r ->
+                    val short = r.merchantKey.replace(Regex("""\d{8,}.*$"""), "")
+                    if (short.isEmpty() || short == r.merchantKey) return@forEach
+                    val key = Merchants.identify(short, TxnType.PURCHASE).key
+                    dao.deleteRule(r.merchantKey); dao.upsert(r.copy(merchantKey = key)); dao.rekey(r.merchantKey, key)
+                }
+                val ruled = dao.allRules().map { it.merchantKey }.toSet()
+                dao.allTxns().filter { it.bank != null && it.merchantKey !in ruled }.forEach { t ->
+                    val m = Merchants.refresh(t.merchant, t.type)
+                    val better = t.copy(merchant = m.name, merchantKey = m.key, category = if (t.category == Category.OTHER) m.category else t.category)
+                    if (better != t) dao.update(better)
+                }
+            }
+        }
+        settings.cleanedBy = version
+    }
+
+    /** Estimates rupee amounts for foreign payments that have none. Without a connection, tries again next time. */
+    suspend fun convertForeign() = withContext(Dispatchers.IO) {
+        val prefs = settings.prefs.value
+        if (!prefs.convertForeign) return@withContext
+        try {
+            dao.unconverted().forEach { t ->
+                val rate = rateOn(dayOf(t.occurredAt), t.currency) ?: return@forEach
+                val lkr = Rates.toLkr(t.amountMinor, rate, prefs.bankCharge)
+                if (lkr != t.lkrMinor) dao.setEstimate(t.id, t.amountMinor, lkr)
+            }
+        } catch (_: IOException) {
+            // Offline. The payments stay marked as needing a rupee amount.
+        }
+    }
+
+    private suspend fun rateOn(day: LocalDate, currency: String): Double? {
+        dao.rate(day.toString(), currency)?.let { r -> return r.lkrPerUnit.takeIf { it > 0 } }
+        // A table can be missing for a day, so fall back to the days just before.
+        val rate = (0L..4L).firstNotNullOfOrNull { back -> RateTable.fetch(day.minusDays(back)) }
+            ?.let { Rates.lkrPerUnit(it, currency) }
+        // Today's table may not be out yet, so only remember the answer once the day has settled.
+        if (day <= LocalDate.now().minusDays(2)) dao.upsert(Rate(day.toString(), currency, rate ?: 0.0))
+        return rate
+    }
+
+    suspend fun clearEstimates() = dao.clearEstimates()
+
+    suspend fun saveMonthly(m: MonthlyEntry) = dao.upsert(m)
 
     /**
      * Saves an edited or new entry. Changing the vendor name or category of a bank entry applies to
@@ -112,7 +187,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     suspend fun dismiss(r: Review) = dao.deleteReview(r.id)
 
     suspend fun export(): String = Backup.write(db.withTransaction {
-        Backup.Data(dao.allTxns(), dao.allRules(), dao.allReviews(), dao.allSeen())
+        Backup.Data(dao.allTxns(), dao.allRules(), dao.allReviews(), dao.allSeen(), dao.allMonthly())
     })
 
     /** Replaces everything. The file is read completely first, so a bad file changes nothing. */
@@ -120,10 +195,11 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         val data = Backup.read(json)
         writing.withLock {
             db.withTransaction {
-                dao.clearTxns(); dao.clearRules(); dao.clearReviews(); dao.clearSeen()
-                dao.insertAll(data.txns); dao.upsertRules(data.rules); dao.insertReviews(data.reviews); dao.insertSeen(data.seen)
+                dao.clearTxns(); dao.clearRules(); dao.clearReviews(); dao.clearSeen(); dao.clearMonthly()
+                dao.insertAll(data.txns); dao.upsertRules(data.rules); dao.insertReviews(data.reviews); dao.insertSeen(data.seen); dao.upsertMonthly(data.monthly)
             }
         }
+        settings.cleanedBy = 0 // The backup may be from an older version.
         settings.scannedTo = 0 // Pick up messages that are newer than the backup.
         return data.txns.size
     }
@@ -135,5 +211,8 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     private companion object {
         const val SAME_MESSAGE_MS = 2 * 60_000L
         const val DAY_MS = 86_400_000L
+        const val RESENT_CODE_MS = 10 * 60_000L
+        const val DEBIT_NOTICE_MS = 30 * 60_000L
+        val ONLINE_TRANSFER_KEY = Merchant.keyOf(Merchants.ONLINE_TRANSFER)
     }
 }

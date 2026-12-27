@@ -8,10 +8,10 @@ import org.json.JSONObject
 
 /** The backup file format: plain JSON the user can open and read. */
 object Backup {
-    class Data(val txns: List<Txn>, val rules: List<VendorRule>, val reviews: List<Review>, val seen: List<SeenSms>)
+    class Data(val txns: List<Txn>, val rules: List<VendorRule>, val reviews: List<Review>, val seen: List<SeenSms>, val monthly: List<MonthlyEntry>)
     class InvalidBackup(message: String) : Exception(message)
 
-    private const val FORMAT = 1
+    private const val FORMAT = 2
 
     fun write(d: Data): String = JSONObject().apply {
         put("app", "wally")
@@ -21,10 +21,15 @@ object Backup {
             put("lkrMinor", t.lkrMinor ?: JSONObject.NULL); put("merchant", t.merchant); put("merchantKey", t.merchantKey)
             put("category", t.category.name); put("occurredAt", t.occurredAt); put("account", t.account ?: JSONObject.NULL)
             put("bank", t.bank ?: JSONObject.NULL); put("note", t.note); put("excluded", t.excluded)
+            put("lkrEstimated", t.lkrEstimated)
         })
         put("vendorRules", d.rules.toJson { r -> put("merchantKey", r.merchantKey); put("name", r.name); put("category", r.category.name) })
         put("review", d.reviews.toJson { r -> put("sender", r.sender); put("body", r.body); put("sentAt", r.sentAt) })
         put("seen", d.seen.toJson { s -> put("hash", s.hash); put("sentAt", s.sentAt) })
+        put("monthly", d.monthly.toJson { m ->
+            put("merchantKey", m.merchantKey); put("name", m.name); put("category", m.category.name); put("currency", m.currency)
+            put("amountMinor", m.amountMinor); put("day", m.day); put("hidden", m.hidden)
+        })
     }.toString(1)
 
     fun read(text: String): Data = try {
@@ -39,11 +44,18 @@ object Backup {
                     merchant = t.getString("merchant"), merchantKey = t.getString("merchantKey"), category = Category.of(t.getString("category")),
                     occurredAt = t.getLong("occurredAt"), account = t.text("account"), bank = t.text("bank"),
                     note = t.getString("note"), excluded = t.getBoolean("excluded"),
+                    lkrEstimated = t.optBoolean("lkrEstimated"),
                 )
             },
             rules = o.getJSONArray("vendorRules").map { VendorRule(it.getString("merchantKey"), it.getString("name"), Category.of(it.getString("category"))) },
             reviews = o.getJSONArray("review").map { Review(sender = it.getString("sender"), body = it.getString("body"), sentAt = it.getLong("sentAt")) },
             seen = o.getJSONArray("seen").map { SeenSms(it.getString("hash"), it.getLong("sentAt")) },
+            monthly = o.optJSONArray("monthly")?.map { // Added in format 2.
+                MonthlyEntry(
+                    it.getString("merchantKey"), it.getString("name"), Category.of(it.getString("category")), it.getString("currency"),
+                    it.getLong("amountMinor"), it.getInt("day"), it.getBoolean("hidden"),
+                )
+            }.orEmpty(),
         )
     } catch (_: JSONException) {
         throw InvalidBackup("This file is damaged or isn't a Wally backup.")

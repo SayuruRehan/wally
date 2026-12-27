@@ -53,9 +53,6 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** A search the Home screen uses to list foreign payments that need a rupee amount. */
-const val NO_RUPEES = "needs rupee amount"
-
 private val dayName = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH)
 private val time = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
 private fun dayLabel(d: LocalDate) = when (d) {
@@ -70,8 +67,8 @@ private fun Txn.needsRupees() = lkrMinor == null && !excluded && type != TxnType
 private fun Filter.matches(t: Txn): Boolean {
     if (category != null && t.category != category) return false
     if (month != null && YearMonth.from(dayOf(t.occurredAt)) != month) return false
+    if (needsRupees && !t.needsRupees()) return false
     val q = query.trim()
-    if (q == NO_RUPEES) return t.needsRupees()
     return q.isEmpty() || t.merchant.contains(q, true) || t.note.contains(q, true) || t.category.label.contains(q, true) ||
         Money.format(t.amountMinor, t.currency).contains(q)
 }
@@ -91,11 +88,14 @@ fun TransactionsScreen(vm: MainViewModel, ui: UiState, onEdit: (Txn) -> Unit) {
                 if (filter.query.isNotEmpty()) IconButton({ vm.filter.value = filter.copy(query = "") }) { Icon(Icons.Filled.Close, "Clear search") }
             },
         )
-        if (filter.category != null || filter.month != null) Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+        if (filter.category != null || filter.month != null || filter.needsRupees) Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
             filter.month?.let { m ->
                 InputChip(true, { vm.filter.value = filter.copy(month = null) }, { Text(m.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH))) },
                     trailingIcon = { Icon(Icons.Filled.Close, "Remove") })
             }
+            if (filter.needsRupees) InputChip(
+                true, { vm.filter.value = filter.copy(needsRupees = false) }, { Text("No rupee amount") }, trailingIcon = { Icon(Icons.Filled.Close, "Remove") },
+            )
             filter.category?.let { c ->
                 InputChip(true, { vm.filter.value = filter.copy(category = null) }, { Text(c.label) }, trailingIcon = { Icon(Icons.Filled.Close, "Remove") })
             }
@@ -146,7 +146,7 @@ private fun TxnRow(t: Txn, onClick: () -> Unit) = Row(
             textDecoration = if (dead) TextDecoration.LineThrough else null,
         )
         if (t.currency != "LKR") Text(
-            t.lkrMinor?.let { Money.format(it) } ?: "Add rupee amount",
+            t.lkrMinor?.let { if (t.lkrEstimated) "About ${Money.format(it, cents = false)}" else Money.format(it) } ?: "Add rupee amount",
             style = MaterialTheme.typography.bodyMedium, color = muted,
         )
     }

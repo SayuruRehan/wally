@@ -1,6 +1,8 @@
 package io.github.sayururehan.wally.data
 
 import android.content.Context
+import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -14,6 +16,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.Upsert
 import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.MonthlyChoice
 import io.github.sayururehan.wally.core.Spend
 import io.github.sayururehan.wally.core.TxnType
 import kotlinx.coroutines.flow.Flow
@@ -27,7 +30,7 @@ data class Txn(
     override val lkrMinor: Long?,
     override val merchant: String,
     /** Vendor as first read from the SMS. Stays the same if the user renames it, so rules keep matching. */
-    val merchantKey: String,
+    override val merchantKey: String,
     override val category: Category,
     override val occurredAt: Long,
     val account: String?,
@@ -35,6 +38,8 @@ data class Txn(
     val bank: String?,
     val note: String = "",
     override val excluded: Boolean = false,
+    /** True if [lkrMinor] was worked out from an exchange rate, not given by the bank or the user. */
+    @ColumnInfo(defaultValue = "0") val lkrEstimated: Boolean = false,
 ) : Spend
 
 /** The user's choice for a vendor. Wins over the built-in guess. */
@@ -54,6 +59,21 @@ data class Review(
 @Entity(tableName = "seen_sms", primaryKeys = ["hash", "sentAt"])
 data class SeenSms(val hash: String, val sentAt: Long)
 
+/** Rupees for one unit of a currency on a day (such as 2026-11-09). Zero means no rate exists for that day. */
+@Entity(tableName = "rate", primaryKeys = ["day", "currency"])
+data class Rate(val day: String, val currency: String, val lkrPerUnit: Double)
+
+@Entity(tableName = "monthly")
+data class MonthlyEntry(
+    @PrimaryKey override val merchantKey: String,
+    override val name: String,
+    override val category: Category,
+    override val currency: String,
+    override val amountMinor: Long,
+    override val day: Int,
+    override val hidden: Boolean,
+) : MonthlyChoice
+
 @Dao
 interface WallyDao {
     @Query("SELECT * FROM txn ORDER BY occurredAt DESC, id DESC") fun txns(): Flow<List<Txn>>
@@ -65,7 +85,27 @@ interface WallyDao {
     @Query("UPDATE txn SET merchant = :name, category = :category WHERE merchantKey = :key")
     suspend fun applyRule(key: String, name: String, category: Category)
 
+    @Query("SELECT * FROM txn WHERE type = 'TRANSFER_OUT' AND amountMinor = :amount AND currency = :currency AND occurredAt BETWEEN :from AND :to")
+    suspend fun transfers(amount: Long, currency: String, from: Long, to: Long): List<Txn>
+    @Query("SELECT * FROM txn WHERE currency != 'LKR' AND type != 'DECLINED' AND (lkrMinor IS NULL OR lkrEstimated)")
+    suspend fun unconverted(): List<Txn>
+    /** Leaves the row alone if the user has typed in the real amount in the meantime. */
+    @Query("UPDATE txn SET lkrMinor = :lkr, lkrEstimated = 1 WHERE id = :id AND amountMinor = :amount AND (lkrMinor IS NULL OR lkrEstimated)")
+    suspend fun setEstimate(id: Long, amount: Long, lkr: Long)
+    @Query("UPDATE txn SET lkrMinor = NULL, lkrEstimated = 0 WHERE lkrEstimated") suspend fun clearEstimates()
+    @Query("UPDATE txn SET merchantKey = :new WHERE merchantKey = :old") suspend fun rekey(old: String, new: String)
+    @Query("SELECT * FROM rate WHERE day = :day AND currency = :currency") suspend fun rate(day: String, currency: String): Rate?
+    @Upsert suspend fun upsert(r: Rate)
+
+    @Query("SELECT * FROM monthly") fun monthly(): Flow<List<MonthlyEntry>>
+    @Query("SELECT * FROM monthly") suspend fun allMonthly(): List<MonthlyEntry>
+    @Upsert suspend fun upsert(m: MonthlyEntry)
+    @Upsert suspend fun upsertMonthly(m: List<MonthlyEntry>)
+    @Query("DELETE FROM monthly WHERE merchantKey = :key") suspend fun deleteMonthly(key: String)
+    @Query("DELETE FROM monthly") suspend fun clearMonthly()
+
     @Upsert suspend fun upsert(r: VendorRule)
+    @Query("DELETE FROM vendor_rule WHERE merchantKey = :key") suspend fun deleteRule(key: String)
     @Upsert suspend fun upsertRules(r: List<VendorRule>)
     @Query("SELECT * FROM vendor_rule WHERE merchantKey = :key") suspend fun rule(key: String): VendorRule?
     @Query("SELECT * FROM vendor_rule") suspend fun allRules(): List<VendorRule>
@@ -90,7 +130,10 @@ interface WallyDao {
 
 // When a table changes, raise the version and add a Migration. Never allow destructive migration:
 // an update must not lose data.
-@Database(entities = [Txn::class, VendorRule::class, Review::class, SeenSms::class], version = 1, exportSchema = true)
+@Database(
+    entities = [Txn::class, VendorRule::class, Review::class, SeenSms::class, Rate::class, MonthlyEntry::class],
+    version = 2, exportSchema = true, autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 abstract class WallyDb : RoomDatabase() {
     abstract fun dao(): WallyDao
 

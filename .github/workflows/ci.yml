@@ -15,27 +15,40 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-      - name: Only the updater may use the network
+      - name: Only net/Http.kt may use the network
         run: |
-          if grep -rnE 'java\.net\.|HttpURLConnection|HttpsURLConnection|Socket|okhttp|ktor|WebView|DownloadManager' app/src/main core/src/main --include=*.kt | grep -v 'update/Updater.kt'; then
-            echo "::error::Networking code outside update/Updater.kt"; exit 1
+          if grep -rnE 'java\.net\.|HttpURLConnection|HttpsURLConnection|Socket|okhttp|ktor|WebView|DownloadManager' app/src/main core/src/main --include=*.kt | grep -v 'net/Http.kt'; then
+            echo "::error::Networking code outside net/Http.kt"; exit 1
           fi
       - name: Parser and logic tests
         run: ./gradlew :core:test --console=plain
-      - name: Build the app, and a newer version to test updating
+      - name: Build the app, and other versions to test updating
+        env:
+          # The commit of the last release. Raise it after each release.
+          PREVIOUS_RELEASE: "1545896"
         run: |
           mkdir -p out
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --console=plain
-          cp app/build/outputs/apk/release/app-release.apk out/old.apk
+          cp app/build/outputs/apk/release/app-release.apk out/new.apk
           cp app/build/outputs/apk/debug/app-debug.apk out/wally-test.apk
           cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk out/tests.apk
-          WALLY_VERSION=0.1.1 ./gradlew :app:assembleRelease :app:assembleDebug --console=plain
-          cp app/build/outputs/apk/release/app-release.apk out/new.apk
+          WALLY_VERSION=99.0.0 ./gradlew :app:assembleDebug --console=plain
           cp app/build/outputs/apk/debug/app-debug.apk out/new-debug.apk
+          git worktree add ../previous "$PREVIOUS_RELEASE"
+          (cd ../previous && ./gradlew :app:assembleRelease --console=plain)
+          cp ../previous/app/build/outputs/apk/release/app-release.apk out/old.apk
           ls -l out
+      - name: The database description is committed
+        run: |
+          if [ -n "$(git status --porcelain app/schemas)" ]; then
+            git status --porcelain app/schemas
+            for f in $(git ls-files -mo app/schemas); do echo "SCHEMA $f"; base64 -w 4000 "$f" | sed 's/^/SCH /'; done
+            echo "::warning::Commit the files in app/schemas"
+          fi
       - uses: actions/upload-artifact@v4
         with: { name: wally-test-apk, path: out/wally-test.apk }
       - name: Allow the emulator to use hardware acceleration
@@ -50,6 +63,14 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: bash scripts/emulator-test.sh
+      - name: TEMPORARY screenshots in the log
+        if: always()
+        run: |
+          sudo apt-get install -y imagemagick >/dev/null 2>&1
+          for f in out/*.png; do
+            convert "$f" -resize 480x -quality 60 /tmp/s.jpg
+            echo "IMG $(basename "$f" .png)"; base64 -w 4000 /tmp/s.jpg | sed 's/^/B64 /'; echo "IMGEND"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: wally-ci, path: out, if-no-files-found: ignore }

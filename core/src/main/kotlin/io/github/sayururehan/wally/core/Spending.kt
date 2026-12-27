@@ -12,6 +12,7 @@ interface Spend {
     val currency: String
     val lkrMinor: Long?
     val merchant: String
+    val merchantKey: String
     val category: Category
     val occurredAt: Long
     val excluded: Boolean

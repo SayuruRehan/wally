@@ -54,6 +54,24 @@ class ComBankParserTest {
         val t = read("Dear Cardholder, Withdrawal at KOLLUPITIYA BRANCH for LKR 10,000.00 on 01/12/26 08:00 AM has been authorised on your debit card ending #1234")
         assertEquals(TxnType.WITHDRAWAL, t.type); assertEquals(1000000L, t.amountMinor)
     }
+    @Test fun atmWithdrawalFromCard() {
+        val t = read("Withdrawal at Moratuwa-------------- Moratuwa----- LK for LKR 1,500.00 on 02/12/26 12:02 PM from card ending #1234.")
+        assertEquals(TxnType.WITHDRAWAL, t.type); assertEquals(150000L, t.amountMinor); assertEquals("1234", t.account)
+        assertEquals(colombo(2026, 12, 2, 12, 2), t.occurredAt)
+    }
+    @Test fun onlineTransfer() {
+        val t = read("ComBank Digital-Transfer to Other Banks LKR 7,500.00 attempted. Please use code 000000 to approve. Do NOT share this number with anyone. AbCdEfGh")
+        assertEquals(TxnType.TRANSFER_OUT, t.type); assertEquals(750000L, t.amountMinor)
+        assertEquals("Online bank transfer", t.rawMerchant); assertTrue(t.beforeApproval); assertFalse(t.ownTransfer)
+        assertTrue(read("ComBank Digital-Transfer to Own Account LKR 7,500.00 attempted. Please use code 000000 to approve.").ownTransfer)
+    }
+    @Test fun otherApprovalCodesAreNotAdded() {
+        assertFalse(ComBankParser.parse("ComBank Digital-Login LKR 1.00 attempted. Please use code 000000 to approve.") is ParseResult.Transaction)
+    }
+    @Test fun crmDepositIsMoneyIn() {
+        val t = read("We wish to confirm a CRM Deposit at 08:37 for Rs. 5,000.00 through SOME BRANCH to your account")
+        assertEquals(TxnType.CREDIT, t.type); assertEquals(500000L, t.amountMinor)
+    }
     @Test fun accountDebits() {
         val pos = read("Your A/C **4521 has been debited by LKR 3,450.00 on 12/12/2026 for POS PURCHASE KEELLS SUPER. Avl Bal LKR 45,000.00")
         assertEquals(TxnType.PURCHASE, pos.type); assertEquals("KEELLS SUPER", pos.rawMerchant)

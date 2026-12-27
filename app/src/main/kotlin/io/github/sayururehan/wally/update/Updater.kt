@@ -8,10 +8,9 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import io.github.sayururehan.wally.BuildConfig
 import io.github.sayururehan.wally.core.Versions
+import io.github.sayururehan.wally.net.Http
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,16 +21,13 @@ import org.json.JSONObject
 data class Release(val version: String, val notes: String, val apkUrl: String, val size: Long, val sha256: String?)
 
 /**
- * Finds and installs new versions from GitHub Releases.
- *
- * This is the only code in Wally that uses the network. It only reads from GitHub, and sends nothing
- * about the user. CI fails if networking code appears anywhere else.
+ * Finds and installs new versions from GitHub Releases. Sends nothing about the user.
  */
 class Updater(private val context: Context) {
 
     /** The newer release, or null if this version is the latest. */
     suspend fun findUpdate(): Release? = withContext(Dispatchers.IO) {
-        val c = open("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest")
+        val c = Http.open("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest")
         try {
             if (c.responseCode == 404) return@withContext null // Nothing released yet.
             if (c.responseCode != 200) throw IOException("GitHub answered ${c.responseCode}")
@@ -76,7 +72,7 @@ class Updater(private val context: Context) {
 
     private fun download(release: Release, to: File) {
         val sha = MessageDigest.getInstance("SHA-256")
-        val c = open(release.apkUrl)
+        val c = Http.open(release.apkUrl)
         try {
             if (c.responseCode != 200) throw IOException("GitHub answered ${c.responseCode}")
             var done = 0L
@@ -123,26 +119,6 @@ class Updater(private val context: Context) {
             session.commit(result.intentSender)
         }
     }
-
-    private fun open(address: String): HttpURLConnection {
-        var url = URL(address)
-        repeat(5) {
-            if (url.protocol != "https" || !isGitHub(url.host)) throw IOException("Refused to contact ${url.host}")
-            val c = url.openConnection() as HttpURLConnection
-            c.instanceFollowRedirects = false // Followed by hand, so every host is checked.
-            c.connectTimeout = 15_000
-            c.readTimeout = 30_000
-            c.setRequestProperty("User-Agent", "Wally")
-            if (c.responseCode !in 301..308 || c.responseCode == 304) return c
-            val next = c.getHeaderField("Location")
-            c.disconnect()
-            url = URL(url, next ?: throw IOException("GitHub sent a bad redirect"))
-        }
-        throw IOException("Too many redirects")
-    }
-
-    private fun isGitHub(host: String) =
-        host == "github.com" || host == "api.github.com" || host.endsWith(".githubusercontent.com")
 
     sealed interface Status {
         data object Idle : Status

@@ -5,9 +5,14 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.Merchants
+import io.github.sayururehan.wally.core.Monthly
+import io.github.sayururehan.wally.core.MonthlyPayment
 import io.github.sayururehan.wally.core.MonthSummary
 import io.github.sayururehan.wally.core.Spending
+import io.github.sayururehan.wally.core.TxnType
 import io.github.sayururehan.wally.data.Backup
+import io.github.sayururehan.wally.data.MonthlyEntry
 import io.github.sayururehan.wally.data.Prefs
 import io.github.sayururehan.wally.data.Review
 import io.github.sayururehan.wally.data.Txn
@@ -30,7 +35,7 @@ import kotlinx.coroutines.withContext
 val zone: ZoneId get() = ZoneId.systemDefault()
 fun dayOf(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
 
-data class Filter(val query: String = "", val category: Category? = null, val month: YearMonth? = null)
+data class Filter(val query: String = "", val category: Category? = null, val month: YearMonth? = null, val needsRupees: Boolean = false)
 
 data class UiState(
     val txns: List<Txn>,
@@ -38,6 +43,7 @@ data class UiState(
     val summary: MonthSummary,
     val firstMonth: YearMonth,
     val prefs: Prefs,
+    val monthly: List<MonthlyPayment>,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -55,12 +61,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** A short message to show once at the bottom of the screen. */
     val notice = MutableStateFlow<String?>(null)
 
-    val state = combine(repo.txns, repo.reviews, settings.prefs, month) { txns, reviews, prefs, m ->
+    val state = combine(repo.txns, repo.reviews, settings.prefs, month, repo.monthly) { txns, reviews, prefs, m, choices ->
         UiState(
             txns, reviews,
             Spending.summarise(txns, m, LocalDate.now(), zone, prefs.countCash),
             txns.lastOrNull()?.let { YearMonth.from(dayOf(it.occurredAt)) } ?: YearMonth.now(),
             prefs,
+            Monthly.list(txns, choices, LocalDate.now(), zone),
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -73,6 +80,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 try { repo.scanInbox() } finally { importing.value = false }
             }
             repo.retryReviews()
+            repo.cleanVendors(BuildConfig.VERSION_CODE)
+            repo.convertForeign()
         }
         val due = System.currentTimeMillis() - settings.updateCheckedAt > 86_400_000L
         if (settings.prefs.value.checkUpdates && due) checkForUpdate(quiet = true)
@@ -80,9 +89,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showMonth(m: YearMonth) { month.value = m }
     fun skipSms() { settings.skippedSms = true; skippedSms.value = true }
-    fun setPrefs(p: Prefs) = settings.save(p)
+    fun setPrefs(p: Prefs) {
+        val before = settings.prefs.value
+        settings.save(p)
+        if (p.convertForeign == before.convertForeign && p.bankCharge == before.bankCharge) return
+        viewModelScope.launch { if (p.convertForeign) repo.convertForeign() else repo.clearEstimates() }
+    }
 
-    fun save(t: Txn, forVendor: Boolean, resolves: Review?) = viewModelScope.launch { repo.save(t, forVendor, resolves) }
+    /** [monthly] is null if the user left that switch alone. */
+    fun save(t: Txn, forVendor: Boolean, monthly: Boolean?, resolves: Review?) = viewModelScope.launch {
+        repo.save(t, forVendor, resolves)
+        if (monthly != null) repo.saveMonthly(
+            MonthlyEntry(t.merchantKey, t.merchant, t.category, t.currency, t.amountMinor, dayOf(t.occurredAt).dayOfMonth, hidden = !monthly),
+        )
+        repo.convertForeign()
+    }
+    fun addMonthly(name: String, amountMinor: Long, day: Int) = viewModelScope.launch {
+        val known = Merchants.identify(name, TxnType.PURCHASE)
+        repo.saveMonthly(MonthlyEntry(known.key, name.trim(), known.category, "LKR", amountMinor, day, hidden = false))
+    }
+    fun removeMonthly(p: MonthlyPayment) = viewModelScope.launch {
+        repo.saveMonthly(MonthlyEntry(p.merchantKey, p.name, p.category, p.currency, p.amountMinor, p.nextDue.dayOfMonth, hidden = true))
+    }
     fun delete(t: Txn) = viewModelScope.launch { repo.delete(t) }
     fun dismiss(r: Review) = viewModelScope.launch { repo.dismiss(r) }
 

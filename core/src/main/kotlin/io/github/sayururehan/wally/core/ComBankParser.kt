@@ -9,7 +9,8 @@ import java.time.ZoneId
  * Commercial Bank of Ceylon.
  *
  * Every format is anchored to the start of the message, so a one-time code that merely
- * mentions a purchase can't be mistaken for one.
+ * mentions a purchase can't be mistaken for one. Online transfers are the exception: the only
+ * message for them seen so far is the approval code, so [digitalTransfer] reads that on purpose.
  */
 object ComBankParser : BankParser {
     override val bankName = "Commercial Bank"
@@ -32,6 +33,14 @@ object ComBankParser : BankParser {
     private val cardAtPlace = rx(
         """$GREETING(?<kind>Purchase|(?:ATM |Cash )?Withdrawal) at (?<who>.+?) for $AMOUNT$WHEN\s+(?:has been|was|is)\s+(?<outcome>authori[sz]ed|approved|declined|rejected|cancelled|reversed)(?:.*?card ending\s*$ACCOUNT\b)?""",
     )
+
+    // Withdrawal at Moratuwa------ Moratuwa--- LK for LKR 1,800.00 on 26/12/26 12:02 PM from card ending #1234.
+    private val fromCard = rx(
+        """$GREETING(?<kind>Purchase|(?:ATM |Cash )?Withdrawal) at (?<who>.+?) for $AMOUNT$WHEN\s+from (?:your )?(?:debit |credit )?card ending\s*$ACCOUNT\b""",
+    )
+
+    // ComBank Digital-Transfer to Other Banks LKR 10,100.00 attempted. Please use code 000000 to approve.
+    private val digitalTransfer = rx("""^ComBank Digital\s*-\s*(?<what>(?:Fund )?Transfer\b.*?)\s+$AMOUNT attempted\b""")
 
     // Purchase of USD 14.99 (LKR 4,497.00) at CURSOR AI on Card **8812
     private val purchaseOf = rx(
@@ -61,8 +70,8 @@ object ComBankParser : BankParser {
     // Card **8812 credited with LKR 45,000.00
     private val cardPaid = rx("""${GREETING}(?:Your )?(?:credit )?card(?: ending)?\s*$ACCOUNT (?:has been |was )?credited with $AMOUNT""")
 
-    // We wish to confirm a CRM Deposit of Rs. 5,000.00 ...
-    private val crmDeposit = rx("""${GREETING}We wish to confirm a (?:CRM|cash|cheque) deposit (?:of|for) $AMOUNT""")
+    // We wish to confirm a CRM Deposit at 08:37 for Rs. 6,000.00 through ...
+    private val crmDeposit = rx("""${GREETING}We wish to confirm a (?:CRM|cash|cheque) deposit\b.{0,60}?\b(?:of|for) $AMOUNT""")
 
     private val anyAmount = rx("""\b(?:LKR|USD|EUR|GBP|AUD|SGD|INR|AED|Rs\.?)\s*\d[\d,]*""")
     private val notTransaction = rx("""\bOTP\b|one[- ]time (?:pass|pin|code)|verification code|\d+\s?% (?:off|discount|savings)|\bT&C|\bterms apply|\bpromo""")
@@ -86,6 +95,13 @@ object ComBankParser : BankParser {
                 else -> if (m.opt("kind")!!.endsWith("withdrawal", true)) TxnType.WITHDRAWAL else TxnType.PURCHASE
             }
             return m.txn(type, m.opt("who")!!)
+        }
+        fromCard.find(text)?.let { m ->
+            return m.txn(if (m.opt("kind")!!.endsWith("withdrawal", true)) TxnType.WITHDRAWAL else TxnType.PURCHASE, m.opt("who")!!)
+        }
+        digitalTransfer.find(text)?.let { m ->
+            return m.txn(TxnType.TRANSFER_OUT, Merchants.ONLINE_TRANSFER)
+                ?.copy(beforeApproval = true, ownTransfer = Regex("""\bown\b""", RegexOption.IGNORE_CASE).containsMatchIn(m.opt("what")!!))
         }
         purchaseOf.find(text)?.let { m ->
             val bad = failed.containsMatchIn(m.opt("rest").orEmpty())

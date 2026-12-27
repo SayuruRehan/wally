@@ -19,6 +19,10 @@ data class ParsedTxn(
     val account: String?,
     /** Time stated in the message, in epoch milliseconds. Null means use the SMS time. */
     val occurredAt: Long?,
+    /** Read from an approval-code message, which the bank sends before the transfer goes through. */
+    val beforeApproval: Boolean = false,
+    /** Moved between the user's own accounts, so not spending. */
+    val ownTransfer: Boolean = false,
 )
 
 sealed interface ParseResult {

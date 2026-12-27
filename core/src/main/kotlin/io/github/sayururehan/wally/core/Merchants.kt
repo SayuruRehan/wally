@@ -7,6 +7,7 @@ enum class Category(val label: String) {
     SHOPPING("Shopping"),
     BILLS("Bills"),
     ENTERTAINMENT("Entertainment"),
+    SOFTWARE("Apps & software"),
     HEALTH("Health"),
     TRAVEL("Travel"),
     EDUCATION("Education"),
@@ -31,6 +32,9 @@ data class Merchant(val name: String, val category: Category) {
 
 /** Turns a bank's vendor text ("UBER   *EATS COLOMBO LK") into a name and a likely category. */
 object Merchants {
+    /** The bank doesn't say who an online transfer goes to, so they all share this name. */
+    const val ONLINE_TRANSFER = "Online bank transfer"
+
     private class Brand(val name: String, val category: Category, pattern: String) {
         val regex = Regex(pattern, RegexOption.IGNORE_CASE)
     }
@@ -53,6 +57,7 @@ object Merchants {
         Brand("Kapruka", Category.SHOPPING, """\bkapruka"""),
         Brand("Odel", Category.SHOPPING, """\bodel\b"""),
         Brand("AliExpress", Category.SHOPPING, """\bali\s?express"""),
+        Brand("AWS", Category.SOFTWARE, """\baws\b|\bamazon web"""),
         Brand("Amazon", Category.SHOPPING, """\bamazon|\bamzn"""),
         Brand("Dialog", Category.BILLS, """\bdialog\b"""),
         Brand("SLT-Mobitel", Category.BILLS, """\bmobitel|\bslt\b"""),
@@ -66,6 +71,18 @@ object Merchants {
         Brand("YouTube", Category.ENTERTAINMENT, """\byoutube"""),
         Brand("Steam", Category.ENTERTAINMENT, """\bsteam(?:games|powered)?\b"""),
         Brand("Scope Cinemas", Category.ENTERTAINMENT, """\bscope cinema"""),
+        Brand("ChatGPT", Category.SOFTWARE, """\bopenai|\bchatgpt"""),
+        Brand("Claude", Category.SOFTWARE, """\banthropic|\bclaude\b|\bclaude\.ai"""),
+        Brand("Cloudflare", Category.SOFTWARE, """\bcloudflare"""),
+        Brand("RunPod", Category.SOFTWARE, """\brunpod"""),
+        Brand("GitHub", Category.SOFTWARE, """\bgithub"""),
+        Brand("Cursor", Category.SOFTWARE, """\bcursor\b"""),
+        Brand("Vercel", Category.SOFTWARE, """\bvercel"""),
+        Brand("Microsoft", Category.SOFTWARE, """\bmicrosoft|\bmsft"""),
+        Brand("Adobe", Category.SOFTWARE, """\badobe"""),
+        Brand("Canva", Category.SOFTWARE, """\bcanva\b"""),
+        Brand("Notion", Category.SOFTWARE, """\bnotion\b"""),
+        Brand("Apple", Category.SOFTWARE, """\bapple\.com|\bitunes"""),
         Brand("KFC", Category.FOOD, """\bkfc\b"""),
         Brand("McDonald's", Category.FOOD, """\bmc\s?donald"""),
         Brand("Pizza Hut", Category.FOOD, """\bpizza hut"""),
@@ -94,6 +111,10 @@ object Merchants {
     private val country = Regex("""[\s,]+(?:LK|LKA|SRI LANKA)$""", RegexOption.IGNORE_CASE)
     private val city = Regex("""[\s,]+(?:COLOMBO(?:\s*\d{1,2})?|KANDY|GALLE|NEGOMBO|DEHIWALA|NUGEGODA|RAJAGIRIYA|MAHARAGAMA)$""", RegexOption.IGNORE_CASE)
     private val refNumber = Regex("""\s+[#*]?\d{5,}$""")
+    // Foreign merchants often add a support number: "CLOUDFLARE +18889935273 US".
+    private val phone = Regex("""\s+\+?\d[\d-]{7,}\b.*$""")
+    private val filler = Regex("""-{2,}""")
+    private val repeated = Regex("""\b(\w{3,})(?:\s+\1\b)+""", RegexOption.IGNORE_CASE)
 
     fun identify(raw: String, type: TxnType): Merchant {
         val name = clean(raw)
@@ -107,9 +128,13 @@ object Merchants {
         return Merchant(name, words.firstOrNull { it.second.containsMatchIn(raw) }?.first ?: Category.OTHER)
     }
 
+    /** Reads a stored name again, so entries saved by an older version get the current clean-up. */
+    fun refresh(name: String, type: TxnType): Merchant =
+        identify(if (type == TxnType.WITHDRAWAL) name.removePrefix("ATM ") else name, type)
+
     private fun clean(raw: String): String {
-        val tidy = raw.replace(Regex("""[\s*_]+"""), " ").trim()
-        val short = tidy.replace(country, "").replace(city, "").replace(refNumber, "").trim(' ', ',', '-', '.')
+        val tidy = raw.replace(filler, " ").replace(Regex("""[\s*_]+"""), " ").trim()
+        val short = tidy.replace(phone, "").replace(country, "").replace(repeated, "$1").replace(city, "").replace(refNumber, "").trim(' ', ',', '-', '.')
         val name = short.ifBlank { tidy }.ifBlank { "Unknown" }
         // Banks shout. Leave short words alone, since they are often initials.
         return name.split(" ").joinToString(" ") { w ->

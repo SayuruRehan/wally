@@ -4,6 +4,8 @@ set -Eeuo pipefail
 trap 'echo "::error::Failed at line $LINENO" >&2' ERR
 APP=io.github.sayururehan.wally
 mkdir -p out
+VERSION=$(cat version.txt)
+adb shell svc wifi disable; adb shell svc data disable # Nothing here may depend on the internet.
 
 shot() { sleep 2; adb exec-out screencap -p > "out/$1.png"; }
 screen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml; }
@@ -38,9 +40,9 @@ sleep 8; shot 8-update-prompt
 for LABEL in UPDATE Update; do
   if screen | grep -q "text=\"$LABEL\""; then echo "Android asked for confirmation"; tap $LABEL; break; fi
 done
-for _ in $(seq 20); do [ "$(version)" = versionName=0.1.1 ] && break; sleep 1; done
+for _ in $(seq 20); do [ "$(version)" = versionName=99.0.0 ] && break; sleep 1; done
 version; cat out/selfupdate.txt
-test "$(version)" = versionName=0.1.1
+test "$(version)" = versionName=99.0.0
 test "$(adb shell run-as $APP.debug cat files/marker | tr -d '\r')" = kept
 adb uninstall $APP.debug
 
@@ -53,61 +55,103 @@ D() { TZ=Asia/Colombo date -d "$1 days ago" +%d/%m/%y; }
   p 0 "PICKME COLOMBO LK" "LKR 640.00"
   p 1 "KEELLS SUPER NUGEGODA LK" "LKR 8,420.50"
   p 2 "MINTPAY COLOMBO LK" "LKR 3,333.33"
-  p 3 "NETFLIX.COM" "USD 9.99"
+  p 3 "NETFLIX.COM +15550100000 US" "USD 9.99"
+  p 34 "NETFLIX.COM +15550100000 US" "USD 9.99"
+  p 64 "NETFLIX.COM +15550100000 US" "USD 9.99"
+  p 6 "SOME APP +15550100000 US" "LKR 1,000.00"
   p 4 "LAKMAL PHARMACY COLOMBO 03 LK" "LKR 1,275.00"
   p 5 "ZEBRA HOLDINGS LK" "LKR 990.00"
   p 6 "UBER *TRIP HELP.UBER.COM" "LKR 1,180.00"
   p 31 "KEELLS SUPER NUGEGODA LK" "LKR 12,000.00"
   p 35 "DARAZ COLOMBO LK" "LKR 4,500.00"
-  sms 2 "Dear Cardholder, Withdrawal at KOLLUPITIYA BRANCH for LKR 5,000.00 on $(D 2) 09:00 AM has been authorised on your debit card ending #1234"
+  sms 2 "Withdrawal at Moratuwa-------------- Moratuwa----- LK for LKR 5,000.00 on $(D 2) 09:00 AM from card ending #1234."
   sms 1 "Dear Cardholder, Purchase at DARAZ for LKR 99,000.00 on $(D 1) 10:00 AM has been declined on your debit card ending #1234"
   sms 1 "482913 is your OTP for purchase of LKR 77,000.00 at DARAZ. Do not share."
   sms 3 "Bill settlement LKR 2,300.00 processed ref 88213"
+  TR="ComBank Digital-Transfer to Other Banks LKR 7,000.00 attempted. Please use code 00000"
+  sms 4 "${TR}1 to approve. Do NOT share this number with anyone."
+  sms 4 "${TR}2 to approve. Do NOT share this number with anyone."
+  sms 5 "We wish to confirm a CRM Deposit at 08:37 for Rs. 6,000.00 through SOME BRANCH to your account"
 } > out/seed.sql
 adb push out/seed.sql /data/local/tmp/seed.sql
 SMSDB=/data/user/0/com.android.providers.telephony/databases/mmssms.db
 adb shell content query --uri content://sms/inbox --projection _id || true # Makes Android create the database.
 adb shell "sqlite3 $SMSDB < /data/local/tmp/seed.sql"
 N=$(adb shell "sqlite3 $SMSDB 'SELECT count(*) FROM sms WHERE type=1'" | tr -d '\r')
-echo "Messages in the inbox: $N"; test "$N" = 14
+echo "Messages in the inbox: $N"; test "$N" = 20
 adb shell content query --uri content://sms/inbox --projection address:date | tail -2
 
-echo "== First start"
+# What the app itself has stored.
+db() { adb shell "sqlite3 /data/data/$APP/databases/wally.db \"$1\"" | tr -d '\r'; }
+expect() { # description, SQL, expected answer
+  local got; got=$(db "$2")
+  if [ "$got" = "$3" ]; then echo "ok: $1"; else echo "::error::$1: expected '$3', got '$got'"; db "SELECT id,type,merchant,category,amountMinor,lkrMinor,excluded FROM txn"; exit 1; fi
+}
+SPENT="SELECT sum(CASE type WHEN 'REFUND' THEN -lkrMinor ELSE lkrMinor END) FROM txn WHERE type IN ('PURCHASE','WITHDRAWAL','TRANSFER_OUT','REFUND') AND NOT excluded"
+
+echo "== Install the previous release and import"
 adb install out/old.apk
 adb shell am start -W -n $APP/.MainActivity
-wait_for "Allow SMS access"; shot 1-welcome
+wait_for "Allow SMS access"; shot 1-welcome-old
 adb shell pm grant $APP android.permission.READ_SMS
 adb shell pm grant $APP android.permission.RECEIVE_SMS
 adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity
-wait_for "1 bank message needs a look"; shot 2-home
-adb shell input swipe 500 1800 500 500 400; shot 3-home-lower
-tap Transactions; wait_for "Uber Eats"; wait_for "Declined"; shot 4-transactions
-if screen | grep -q '77,000'; then echo "::error::A one-time code was recorded"; exit 1; fi
-
-echo "== Teach it a category"
+wait_for "bank messages need a look"
+tap Transactions; wait_for "Uber Eats"
+expect "the one-time code wasn't recorded" "SELECT count(*) FROM txn WHERE amountMinor=7700000" 0
 adb shell input swipe 500 1700 500 700 400; sleep 1
-tap "Zebra Holdings"; wait_for "Leave out of my spending"; tap "Shopping"; wait_for "Do this for every"; shot 5-edit
-tap "Save"; tap "Settings"; wait_for "You have version 0.1.0"; shot 6-settings
-tap "Home"; wait_for "Spent"
-TOTAL=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1); echo "Total before update: $TOTAL"
+tap "Zebra Holdings"; wait_for "Leave out of my spending"; tap "Shopping"; wait_for "Do this for every"
+tap "Save"; sleep 1
+expect "a vendor choice is saved" "SELECT category FROM vendor_rule WHERE merchantKey='zebraholdings'" SHOPPING
+BEFORE=$(db "$SPENT"); COUNT=$(db "SELECT count(*) FROM txn"); echo "Before the update: $COUNT entries, $BEFORE cents"
+
+echo "== Update to $VERSION"
+adb install -r out/new.apk
+adb shell am start -W -n $APP/.MainActivity; wait_for "Spent"; sleep 3
+expect "the database was upgraded" "PRAGMA user_version" 2
+expect "nothing was lost, and 3 waiting messages were read" "SELECT count(*) FROM txn" $((COUNT + 3))
+expect "the withdrawal and one transfer were added to spending" "$SPENT" $((BEFORE + 500000 + 700000))
+expect "the vendor choice survived" "SELECT category FROM txn WHERE merchantKey='zebraholdings'" SHOPPING
+expect "ATM name" "SELECT merchant FROM txn WHERE type='WITHDRAWAL'" "ATM Moratuwa"
+expect "a code sent twice is one transfer" "SELECT count(*) FROM txn WHERE merchant='Online bank transfer'" 1
+expect "the deposit is money in" "SELECT lkrMinor FROM txn WHERE type='CREDIT'" 600000
+expect "support numbers are cleaned from old names" "SELECT merchant||merchantKey FROM txn WHERE amountMinor=100000" "Some APPsomeapp"
+expect "one message is still unknown" "SELECT count(*) FROM review" 1
+expect "no rupee amount without a rate" "SELECT count(*) FROM txn WHERE currency='USD' AND lkrMinor IS NULL" 3
+shot 2-home-offline
+
+echo "== Foreign payments use the rate of their own day, plus the bank's charge"
+adb shell am force-stop $APP
+R() { TZ=Asia/Colombo date -d "$1 days ago" +%F; }
+db "INSERT INTO rate VALUES('$(R 3)','USD',330.0),('$(R 34)','USD',320.0),('$(R 64)','USD',300.0)"
+adb shell am start -W -n $APP/.MainActivity; wait_for "Spent"; sleep 3
+expect "estimates" "SELECT group_concat(lkrMinor) FROM (SELECT lkrMinor FROM txn WHERE currency='USD' AND lkrEstimated ORDER BY occurredAt DESC)" "341209,330869,310190"
+shot 3-home
+adb shell input swipe 500 1800 500 700 400; shot 4-home-lower
+tap "Monthly payments" ; adb shell input swipe 500 1500 500 1200 300
+B=$(screen | tr '>' '\n' | grep -F 'a month"' | head -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ')
+# shellcheck disable=SC2086
+set -- $B; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+wait_for "Add payment"; wait_for "Netflix"; shot 5-monthly
+tap "Add payment"; wait_for "Add a monthly payment"; shot 6-add-monthly
+adb shell input keyevent BACK; sleep 1; screen | grep -qF 'Add a monthly payment' && adb shell input keyevent BACK
+adb shell input keyevent BACK; sleep 1
+tap Transactions; wait_for "PickMe"; shot 7-transactions
+adb shell input swipe 500 1500 500 900 400; sleep 1
+tap Netflix; wait_for "Monthly payment"; shot 8-edit-foreign
+adb shell input keyevent BACK; sleep 1
 
 echo "== A message arrives while the app is closed"
 adb shell input keyevent HOME; sleep 2
 adb shell "kill -9 \$(pidof $APP)"; sleep 1
-if adb shell pidof $APP; then echo "::error::Wally is still running"; exit 1; fi; echo "Wally isn't running"
+if adb shell pidof $APP; then echo "::error::Wally is still running"; exit 1; fi
 adb emu sms send COMBANK "Dear Cardholder, Purchase at LIVE TEST CAFE for LKR 100.00 on $(D 0) 06:20 AM has been authorised on your debit card ending #1234."
 sleep 6
-count() { adb shell "sqlite3 /data/data/$APP/databases/wally.db \"SELECT count(*) FROM txn WHERE merchant='Live Test Cafe'\"" | tr -d '\r'; }
-echo "Recorded before opening the app: $(count)"; test "$(count)" = 1
+LIVE="SELECT count(*) FROM txn WHERE merchant='Live Test Cafe'"
+expect "recorded before opening the app" "$LIVE" 1
 adb shell am start -W -n $APP/.MainActivity; sleep 4
-echo "Recorded after the inbox scan too: $(count)"; test "$(count)" = 1
-tap Home; wait_for "Spent"; TOTAL=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1); echo "Total with live message: $TOTAL"
+expect "still once after the inbox scan" "$LIVE" 1
 
-echo "== Install the newer version over the old one"
-adb install -r out/new.apk
-adb shell am start -W -n $APP/.MainActivity
-wait_for "Spent"; AFTER=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1)
-echo "Total after update: $AFTER"; test "$TOTAL" = "$AFTER"
-tap Settings; wait_for "You have version 0.1.1"
-adb shell cmd uimode night yes; tap Home; shot 7-dark
+tap Settings; wait_for "You have version $VERSION"; shot 9-settings
+adb shell cmd uimode night yes; tap Home; shot 10-dark
 echo "All emulator checks passed" | tee out/result.txt

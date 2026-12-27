@@ -59,7 +59,7 @@ private val shortDay = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private fun rs(minor: Long) = Money.format(minor, cents = false)
 
 @Composable
-fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onOpen: (Filter) -> Unit) {
+fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onMonthly: () -> Unit, onOpen: (Filter) -> Unit) {
     val s = ui.summary
     val importing by vm.importing.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
@@ -85,8 +85,8 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onOpen: (Fi
         )
         if (s.missingLkr > 0) Notice(
             if (s.missingLkr == 1) "1 foreign payment has no rupee amount" else "${s.missingLkr} foreign payments have no rupee amount",
-            "Add the rupee amount to include it in your total.",
-        ) { onOpen(Filter(month = s.month, query = NO_RUPEES)) }
+            if (ui.prefs.convertForeign) "Not in your total yet. Wally will try the exchange rate again when you're online." else "Add the rupee amount to include it in your total.",
+        ) { onOpen(Filter(month = s.month, needsRupees = true)) }
 
         if (s.byCategory.isEmpty()) {
             Text(
@@ -100,6 +100,7 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onOpen: (Fi
                 val max = s.byCategory.maxOf { it.minor }
                 s.byCategory.forEach { c -> BarRow(c.key.label, c.minor, max) { onOpen(Filter(category = c.key, month = s.month)) } }
             }
+            MonthlySummary(ui.monthly, onMonthly)
             Section("Top vendors") {
                 val top = s.byMerchant.filter { it.minor > 0 }.take(6)
                 top.forEach { v -> BarRow(v.key, v.minor, top.first().minor) { onOpen(Filter(query = v.key, month = s.month)) } }

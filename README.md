@@ -3,8 +3,10 @@
 A private expense tracker for Android, made for Sri Lanka. Wally reads the SMS alerts your bank already sends you and shows where your money goes. Everything stays on your phone.
 
 - **Automatic.** Card payments appear as soon as the bank's SMS arrives. Past messages are imported the first time you open it.
-- **Private.** No account, no server, no analytics. Wally goes online only to look for new versions on GitHub, and you can turn that off.
+- **Private.** No account, no server, no analytics. Wally goes online only for new versions and exchange rates, and you can turn both off.
 - **Learns your vendors.** Change a vendor's category once and it applies to all their payments.
+- **Finds monthly payments.** Subscriptions and regular bills are listed for you, and you can add your own.
+- **Converts foreign payments.** Estimated in rupees at the rate on the day you paid.
 - **Updates itself.** New releases install over the old version and keep your data.
 
 <p>
@@ -27,11 +29,17 @@ Needs Android 8.0 or newer.
 
 - Transactions are kept in the app's private storage. The text of an SMS isn't saved, except for messages Wally couldn't read, until you deal with them.
 - Android's cloud backup is off for Wally. To move phones, use **Settings > Save backup**. The file isn't encrypted.
-- All networking is in [`Updater.kt`](app/src/main/kotlin/io/github/sayururehan/wally/update/Updater.kt), which only talks to GitHub. The build fails if networking code appears anywhere else.
+- All networking goes through [`Http.kt`](app/src/main/kotlin/io/github/sayururehan/wally/net/Http.kt), which allows two services. The build fails if networking code appears anywhere else.
+  - **GitHub**, to look for new versions.
+  - **jsDelivr**, for a public table of exchange rates. The request holds the date of a foreign payment and nothing else: no amount, currency or vendor. Turn it off in **Settings > Foreign payments**.
 
 ## What counts as spending
 
-Purchases, transfers out and cash withdrawals. Refunds are taken off. Declined payments and money coming in don't count. Foreign payments stay out of the total until you add the rupee amount, because Wally doesn't look up exchange rates.
+Purchases, transfers out and cash withdrawals. Refunds are taken off. Declined payments and money coming in don't count.
+
+An online transfer is recorded from the approval code the bank sends, because that is the only message seen for it so far. If you cancel a transfer after getting the code, delete it in Wally.
+
+Foreign payments are estimates: that day's market rate from [exchange-api](https://github.com/fawazahmed0/exchange-api), plus a percentage for your bank's charge, 3.5% unless you change it. To correct one, type in the amount from your statement.
 
 Buy-now-pay-later payments show the provider, such as Mintpay, if that's the name in the bank's SMS.
 

@@ -51,6 +51,7 @@ fun App(vm: MainViewModel) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var editing by remember { mutableStateOf<Editing?>(null) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
+    var showMonthly by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(notice) {
@@ -71,8 +72,9 @@ fun App(vm: MainViewModel) {
         BackHandler { editing = null }
         Editor(
             e,
+            isMonthly = ui.monthly.any { it.merchantKey == e.txn?.merchantKey },
             onClose = { editing = null },
-            onSave = { t, forVendor -> vm.save(t, forVendor, e.review); editing = null },
+            onSave = { t, forVendor, monthly -> vm.save(t, forVendor, monthly, e.review); editing = null },
             onDelete = { vm.delete(it); editing = null },
         )
         return
@@ -80,6 +82,11 @@ fun App(vm: MainViewModel) {
     if (reviewing) {
         BackHandler { reviewing = false }
         ReviewScreen(ui.reviews, onBack = { reviewing = false }, onAdd = { editing = Editing(review = it) }, onDismiss = vm::dismiss)
+        return
+    }
+    if (showMonthly) {
+        BackHandler { showMonthly = false }
+        MonthlyScreen(ui.monthly, onBack = { showMonthly = false }, onAdd = vm::addMonthly, onRemove = vm::removeMonthly)
         return
     }
     BackHandler(enabled = tab != Tab.HOME) { tab = Tab.HOME }
@@ -110,7 +117,7 @@ fun App(vm: MainViewModel) {
     ) { padding ->
         Box(Modifier.padding(padding)) {
             when (tab) {
-                Tab.HOME -> HomeScreen(vm, ui, onReview = { reviewing = true }, onOpen = { open(Tab.TRANSACTIONS, it) })
+                Tab.HOME -> HomeScreen(vm, ui, onReview = { reviewing = true }, onMonthly = { showMonthly = true }, onOpen = { open(Tab.TRANSACTIONS, it) })
                 Tab.TRANSACTIONS -> TransactionsScreen(vm, ui, onEdit = { editing = Editing(txn = it) })
                 Tab.SETTINGS -> SettingsScreen(vm, ui.prefs, smsAllowed)
             }

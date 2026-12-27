@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import io.github.sayururehan.wally.core.Banks
 import io.github.sayururehan.wally.core.Category
 import io.github.sayururehan.wally.core.Merchant
+import io.github.sayururehan.wally.core.Merchants
 import io.github.sayururehan.wally.core.Money
 import io.github.sayururehan.wally.core.TxnType
 import io.github.sayururehan.wally.data.Txn
@@ -63,16 +64,21 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun Editor(editing: Editing, onClose: () -> Unit, onSave: (Txn, Boolean) -> Unit, onDelete: (Txn) -> Unit) {
+fun Editor(editing: Editing, isMonthly: Boolean, onClose: () -> Unit, onSave: (Txn, Boolean, Boolean?) -> Unit, onDelete: (Txn) -> Unit) {
     val old = editing.txn
     val fromBank = old?.bank != null
     var name by rememberSaveable { mutableStateOf(old?.merchant.orEmpty()) }
     var amount by rememberSaveable { mutableStateOf(old?.let { Money.plain(it.amountMinor) }.orEmpty()) }
-    var rupees by rememberSaveable { mutableStateOf(old?.lkrMinor?.let(Money::plain).orEmpty()) }
+    val oldRupees = old?.lkrMinor?.let(Money::plain).orEmpty()
+    var rupees by rememberSaveable { mutableStateOf(oldRupees) }
+    var monthly by rememberSaveable { mutableStateOf(isMonthly) }
     var category by rememberSaveable { mutableStateOf(old?.category ?: Category.FOOD) }
     var note by rememberSaveable { mutableStateOf(old?.note.orEmpty()) }
     var excluded by rememberSaveable { mutableStateOf(old?.excluded ?: false) }
-    var forVendor by rememberSaveable { mutableStateOf(true) }
+    var forVendor by rememberSaveable {
+        // Online transfers all share one name, so a choice for one rarely fits the rest.
+        mutableStateOf(old?.merchantKey != Merchant.keyOf(Merchants.ONLINE_TRANSFER))
+    }
     var at by rememberSaveable { mutableLongStateOf(old?.occurredAt ?: editing.review?.sentAt ?: System.currentTimeMillis()) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
@@ -85,15 +91,21 @@ fun Editor(editing: Editing, onClose: () -> Unit, onSave: (Txn, Boolean) -> Unit
 
     fun save() {
         val vendor = name.trim()
+        val stillEstimated = old?.lkrEstimated == true && rupees == oldRupees
+        val lkr = when {
+            !foreign -> minor
+            stillEstimated && minor != old!!.amountMinor -> null // Worked out again for the new amount.
+            else -> rupeeMinor
+        }
         val t = (old ?: Txn(
             type = TxnType.PURCHASE, amountMinor = 0, currency = "LKR", lkrMinor = null, merchant = "", merchantKey = "",
             category = category, occurredAt = at, account = null, bank = editing.review?.let { Banks.forSender(it.sender)?.bankName },
         )).copy(
-            amountMinor = minor!!, lkrMinor = if (foreign) rupeeMinor else minor, merchant = vendor,
+            amountMinor = minor!!, lkrMinor = lkr, lkrEstimated = stillEstimated && lkr != null, merchant = vendor,
             merchantKey = if (fromBank) old!!.merchantKey else Merchant.keyOf(vendor),
             category = category, occurredAt = at, note = note.trim(), excluded = excluded,
         )
-        onSave(t, vendorChanged && forVendor)
+        onSave(t, vendorChanged && forVendor, monthly.takeIf { it != isMonthly })
     }
 
     Scaffold(
@@ -121,7 +133,10 @@ fun Editor(editing: Editing, onClose: () -> Unit, onSave: (Txn, Boolean) -> Unit
             )
             if (foreign) OutlinedTextField(
                 rupees, { rupees = it }, Modifier.fillMaxWidth(),
-                label = { Text("Amount in rupees") }, supportingText = { Text("From your bank statement. Left empty, it stays out of your totals.") },
+                label = { Text("Amount in rupees") }, supportingText = { Text(
+                    if (old!!.lkrEstimated && rupees == oldRupees) "Estimated from that day's exchange rate. Type the amount on your statement to correct it."
+                    else "The amount on your bank statement. Leave it empty for an estimate.",
+                ) },
                 singleLine = true, isError = rupees.isNotEmpty() && rupeeMinor == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
@@ -138,6 +153,7 @@ fun Editor(editing: Editing, onClose: () -> Unit, onSave: (Txn, Boolean) -> Unit
                 Text(dayOf(at).format(DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH)))
             }
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Note (optional)") })
+            if (old?.type == TxnType.PURCHASE) Toggle("Monthly payment", "A subscription or a regular bill", monthly) { monthly = it }
             if (old != null) Toggle("Leave out of my spending", "For example, a transfer to your own account", excluded) { excluded = it }
             if (fromBank) Text(
                 old!!.bank + old.account?.let { ", ending $it" }.orEmpty(),

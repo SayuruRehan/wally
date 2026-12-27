@@ -58,7 +58,7 @@ fun Welcome(vm: MainViewModel) {
             style = MaterialTheme.typography.bodyLarge,
         )
         Text(
-            "Everything stays on this phone. There is no account and no server. Wally only goes online to look for new versions on GitHub.",
+            "Everything stays on this phone. There is no account and no server. Wally only goes online for new versions and exchange rates, and you can turn both off.",
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (refused) RestrictedHelp { openAppInfo(context) }
