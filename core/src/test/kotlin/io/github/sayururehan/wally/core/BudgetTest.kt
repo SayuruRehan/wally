@@ -29,6 +29,10 @@ class BudgetTest {
         assertEquals("25 Dec to 24 Jan", p.label); assertEquals("December 2026", period("2026-12", 1).label)
         assertEquals(YearMonth.parse("2026-11"), Period.of(d("2026-12-24"), 25).month)
     }
+    @Test fun namedAfterTheMonthItMostlyCovers() {
+        assertEquals("Jan", period("2026-12", 25).shortName); assertEquals("Dec", period("2026-12", 5).shortName)
+        assertEquals("Dec", period("2026-11", 31).shortName); assertEquals("Feb", period("2026-02", 1).shortName)
+    }
     @Test fun everyDayIsInExactlyOnePeriod() {
         for (start in 1..31) {
             var p = Period.of(d("2026-01-01"), start)

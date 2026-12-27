@@ -49,10 +49,6 @@ import io.github.sayururehan.wally.core.TrendMonth
 import io.github.sayururehan.wally.core.Trends
 import io.github.sayururehan.wally.zone
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-
-private val shortMonth = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
 
 @Composable
 fun TrendsScreen(ui: UiState, onOpen: (Filter) -> Unit) {
@@ -110,7 +106,7 @@ fun TrendsScreen(ui: UiState, onOpen: (Filter) -> Unit) {
         }
         val vendors = summary.byMerchant.filter { it.minor > 0 }.take(8)
         if (vendors.isNotEmpty()) Column(side) {
-            Section("Vendors in ${month.period.label}") {
+            Section(if (ui.prefs.startDay == 1) "Vendors in ${month.period.label}" else "Vendors, ${month.period.label}") {
                 vendors.forEach { v -> BarRow(v.key, v.minor, vendors.first().minor) { onOpen(Filter(query = v.key, category = category, period = month.period)) } }
             }
         }
@@ -164,7 +160,7 @@ private fun MonthChart(months: List<TrendMonth>, category: Category?, average: L
         val step = if (months.size > 8) 2 else 1
         months.forEachIndexed { i, m ->
             Text(
-                if ((months.lastIndex - i) % step == 0) m.period.month.format(shortMonth) else "", Modifier.weight(1f),
+                if ((months.lastIndex - i) % step == 0) m.period.shortName else "", Modifier.weight(1f),
                 style = MaterialTheme.typography.labelMedium, color = muted, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
             )
         }

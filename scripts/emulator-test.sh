@@ -195,7 +195,20 @@ adb shell am start -W -n $APP/.MainActivity; sleep 2
 wait_for "Charged twice at Live Test Cafe?"; shot 18-double-charge
 
 echo "== Trends"
-tap Trends; wait_for "What changed"; shot 19-trends
+adb shell am force-stop $APP
+{
+  row() { # months ago, vendor, category, rupees
+    echo "INSERT INTO txn(type,amountMinor,currency,lkrMinor,merchant,merchantKey,category,occurredAt,bank,note,excluded,lkrEstimated) VALUES('PURCHASE',$4*100,'LKR',$4*100,'$2',lower(replace('$2',' ','')),'$3',strftime('%s','now','start of month','-$1 months','+5 days','+$5 minutes')*1000,'Commercial Bank','',0,0);"
+  }
+  for M in $(seq 13); do
+    row "$M" Keells GROCERIES $((24000 + (M * 37 % 9) * 1500)) 1; row "$M" PickMe TRANSPORT $((6000 + (M * 13 % 5) * 900)) 2; row "$M" "Java Lounge" FOOD 5000 3
+    row "$M" Daraz SHOPPING $((M == 1 ? 500 : 9000)) 4
+  done
+  row 1 "Uber Eats" FOOD 11500 5; row 2 "Uber Eats" FOOD 3000 5
+} > out/year.sql
+adb push out/year.sql /data/local/tmp/year.sql; adb shell "sqlite3 /data/data/$APP/databases/wally.db < /data/local/tmp/year.sql"
+adb shell am start -W -n $APP/.MainActivity; sleep 3
+tap Trends; wait_for "Average Rs"; wait_for "Eating out up Rs"; wait_for "Mostly Uber Eats"; echo "ok: it says what changed and why"; shot 19-trends
 adb shell input swipe 500 1700 500 700 400; shot 20-trends-lower
 adb shell input swipe 500 700 500 1700 300; sleep 1; tap Entertainment; sleep 1; shot 21-trends-category
 

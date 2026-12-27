@@ -25,7 +25,11 @@ data class Period(val month: YearMonth, val startDay: Int) {
     val label: String
         get() = if (startDay == 1) month.format(MONTH) else "${start.format(DAY)} to ${last.format(DAY)}"
 
+    /** "Jan" for 25 Dec to 24 Jan: the calendar month that most of the days fall in. */
+    val shortName: String get() = start.plusDays(days / 2L).format(SHORT)
+
     companion object {
+        private val SHORT = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
         private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
         private val DAY = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
