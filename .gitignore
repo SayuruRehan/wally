@@ -7,4 +7,5 @@ local.properties
 captures/
 *.jks
 *.keystore
-signing-secrets.txt
+*.p12
+WALLY_KEYSTORE_*

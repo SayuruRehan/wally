@@ -6,8 +6,8 @@ plugins {
     id("androidx.room")
 }
 
-// The release workflow sets this from the git tag. 1.2.3 becomes version code 10203.
-val appVersion = (System.getenv("WALLY_VERSION") ?: "0.1.0").removePrefix("v")
+// The version lives in version.txt. 1.2.3 becomes version code 10203. CI overrides it to test updating.
+val appVersion = System.getenv("WALLY_VERSION") ?: rootProject.file("version.txt").readText().trim()
 val appVersionCode = appVersion.split(".").map { it.toInt() }.let { (major, minor, patch) ->
     require(minor < 100 && patch < 100) { "Version parts after the first must be below 100" }
     major * 10_000 + minor * 100 + patch

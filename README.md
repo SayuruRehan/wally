@@ -45,16 +45,20 @@ Message formats live in [`core`](core/src/main/kotlin/io/github/sayururehan/wall
 
 ## Releasing
 
-Once only, on your own computer, run `scripts/create-signing-key.sh`. It needs Java and the [GitHub CLI](https://cli.github.com). On Windows, use Git Bash. **Back up the key it makes.** Android only accepts updates signed with the same key.
-
-For each release:
+**Once only**, on your own computer, make the key that signs every release:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+bash scripts/create-signing-key.sh
 ```
 
-GitHub builds, signs and publishes the APK. Installed apps offer it within a day.
+It only needs Git (on Windows, run it in Git Bash). **Back up the folder it makes.** Android only accepts updates signed with the same key.
+
+**For each release:**
+
+1. Raise the number in `version.txt` and describe the changes at the top of `CHANGELOG.md`.
+2. On GitHub, open **Actions > Release > Run workflow**.
+
+GitHub builds, signs and publishes the APK. Installed apps offer it within a day, or straight away with **Settings > Check now**.
 
 ## Licence
 
