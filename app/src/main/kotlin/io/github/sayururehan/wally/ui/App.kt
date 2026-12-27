@@ -110,7 +110,7 @@ fun App(vm: MainViewModel) {
         floatingActionButton = {
             if (tab == Tab.TRANSACTIONS) ExtendedFloatingActionButton(
                 onClick = { editing = Editing() },
-                icon = { Icon(Icons.Filled.Add, null) },
+                icon = { Icon(Icons.Filled.Add, "Add expense") },
                 text = { Text("Add expense") },
             )
         },

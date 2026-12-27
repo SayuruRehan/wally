@@ -14,7 +14,7 @@ wait_for() {
   echo "::error::Never saw on screen: $1"; screen | grep -oE 'text="[^"]+"' | head -60; adb logcat -d -t 200 '*:E'; shot failure; exit 1
 }
 tap() {
-  local b; b=$(screen | tr '>' '\n' | grep -F "text=\"$1\"" | tail -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ')
+  local b; b=$(screen | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" | tail -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ')
   # shellcheck disable=SC2086
   set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 1
 }

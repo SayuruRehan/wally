@@ -79,7 +79,7 @@ fun MonthlyScreen(
             TopAppBar({ Text("Monthly payments") }, navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton({ Text("Add payment") }, { Icon(Icons.Filled.Add, null) }, { adding = true })
+            ExtendedFloatingActionButton({ Text("Add payment") }, { Icon(Icons.Filled.Add, "Add payment") }, { adding = true })
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding), contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 96.dp)) {
