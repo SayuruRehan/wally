@@ -17,13 +17,13 @@ tap() {
 }
 sms() { # days ago, body
   local ms=$(( ($(date +%s) - $1 * 86400) * 1000 ))
-  echo "content insert --uri content://sms/inbox --bind address:s:COMBANK --bind date:l:$ms --bind date_sent:l:$ms --bind read:i:1 --bind body:s:'$2'"
+echo "INSERT INTO sms(address,date,date_sent,read,type,body) VALUES('COMBANK',$ms,$ms,1,1,'$2');"
 }
 
 echo "== Parser tests on Android's own regex engine"
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w $APP.debug.test/androidx.test.runner.AndroidJUnitRunner | tee out/instrumented.txt
+adb shell am instrument -w $APP.debug.test/androidx.test.runner.AndroidJUnitRunner | tee out/instrumented.txt | tail -5
 grep -q '^OK (' out/instrumented.txt
 adb uninstall $APP.debug
 
@@ -46,8 +46,9 @@ D() { TZ=Asia/Colombo date -d "$1 days ago" +%d/%m/%y; }
   sms 1 "Dear Cardholder, Purchase at DARAZ for LKR 99,000.00 on $(D 1) 10:00 AM has been declined on your debit card ending #1234"
   sms 1 "482913 is your OTP for purchase of LKR 77,000.00 at DARAZ. Do not share."
   sms 3 "Bill settlement LKR 2,300.00 processed ref 88213"
-} > out/seed.sh
-adb push out/seed.sh /data/local/tmp/seed.sh; adb shell sh /data/local/tmp/seed.sh
+} > out/seed.sql
+adb push out/seed.sql /data/local/tmp/seed.sql
+adb shell 'sqlite3 /data/user_de/0/com.android.providers.telephony/databases/mmssms.db < /data/local/tmp/seed.sql'
 test "$(adb shell content query --uri content://sms/inbox --projection _id | grep -c Row)" = 14
 
 echo "== First start"
