@@ -127,8 +127,7 @@ db "INSERT INTO rate VALUES('$(R 3)','USD',330.0),('$(R 34)','USD',320.0),('$(R 
 adb shell am start -W -n $APP/.MainActivity; wait_for "Spent"; sleep 3
 expect "estimates" "SELECT group_concat(lkrMinor) FROM (SELECT lkrMinor FROM txn WHERE currency='USD' AND lkrEstimated ORDER BY occurredAt DESC)" "341208,330869,310190"
 shot 3-home
-adb shell input swipe 500 1800 500 700 400; shot 4-home-lower
-tap "Monthly payments" ; adb shell input swipe 500 1500 500 1200 300
+wait_for "Next: Netflix"
 B=$(screen | tr '>' '\n' | grep -F 'a month"' | head -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ')
 # shellcheck disable=SC2086
 set -- $B; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))

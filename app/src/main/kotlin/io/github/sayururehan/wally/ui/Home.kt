@@ -88,6 +88,7 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onMonthly: 
             if (ui.prefs.convertForeign) "Not in your total yet. Wally will try the exchange rate again when you're online." else "Add the rupee amount to include it in your total.",
         ) { onOpen(Filter(month = s.month, needsRupees = true)) }
 
+        if (ui.txns.isNotEmpty()) MonthlySummary(ui.monthly, onMonthly)
         if (s.byCategory.isEmpty()) {
             Text(
                 if (ui.txns.isEmpty()) "Nothing here yet. Your next card payment will show up as soon as the bank's SMS arrives."
@@ -100,7 +101,6 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onMonthly: 
                 val max = s.byCategory.maxOf { it.minor }
                 s.byCategory.forEach { c -> BarRow(c.key.label, c.minor, max) { onOpen(Filter(category = c.key, month = s.month)) } }
             }
-            MonthlySummary(ui.monthly, onMonthly)
             Section("Top vendors") {
                 val top = s.byMerchant.filter { it.minor > 0 }.take(6)
                 top.forEach { v -> BarRow(v.key, v.minor, top.first().minor) { onOpen(Filter(query = v.key, month = s.month)) } }
