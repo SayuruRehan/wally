@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the app on an emulator with made-up bank messages. Used by CI.
 set -euo pipefail
+trap 'echo "::error::Failed at line $LINENO"' ERR
 APP=io.github.sayururehan.wally
 mkdir -p out
 
@@ -48,8 +49,11 @@ D() { TZ=Asia/Colombo date -d "$1 days ago" +%d/%m/%y; }
   sms 3 "Bill settlement LKR 2,300.00 processed ref 88213"
 } > out/seed.sql
 adb push out/seed.sql /data/local/tmp/seed.sql
-adb shell 'sqlite3 /data/user_de/0/com.android.providers.telephony/databases/mmssms.db < /data/local/tmp/seed.sql'
-test "$(adb shell content query --uri content://sms/inbox --projection _id | grep -c Row)" = 14
+SMSDB=/data/user_de/0/com.android.providers.telephony/databases/mmssms.db
+adb shell content query --uri content://sms/inbox --projection _id || true # Makes Android create the database.
+adb shell "sqlite3 $SMSDB < /data/local/tmp/seed.sql"
+N=$(adb shell "sqlite3 $SMSDB 'SELECT count(*) FROM sms WHERE type=1'" | tr -d '\r')
+echo "Messages in the inbox: $N"; test "$N" = 14
 
 echo "== First start"
 adb install out/old.apk
