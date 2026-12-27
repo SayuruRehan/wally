@@ -60,14 +60,18 @@ class Updater(private val context: Context) {
         try {
             status.value = Status.Downloading(0f)
             download(release, apk)
-            check(apk)
-            status.value = Status.Installing
-            commit(apk)
+            installFile(apk)
         } catch (e: IOException) {
             status.value = Status.Failed(e.message ?: "The download failed")
         } finally {
             apk.delete()
         }
+    }
+
+    internal fun installFile(apk: File) {
+        check(apk)
+        status.value = Status.Installing
+        commit(apk)
     }
 
     private fun download(release: Release, to: File) {

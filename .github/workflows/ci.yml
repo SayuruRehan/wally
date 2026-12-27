@@ -31,8 +31,10 @@ jobs:
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --console=plain
           cp app/build/outputs/apk/release/app-release.apk out/old.apk
           cp app/build/outputs/apk/debug/app-debug.apk out/wally-test.apk
-          WALLY_VERSION=0.1.1 ./gradlew :app:assembleRelease --console=plain
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk out/tests.apk
+          WALLY_VERSION=0.1.1 ./gradlew :app:assembleRelease :app:assembleDebug --console=plain
           cp app/build/outputs/apk/release/app-release.apk out/new.apk
+          cp app/build/outputs/apk/debug/app-debug.apk out/new-debug.apk
           ls -l out
       - name: Allow the emulator to use hardware acceleration
         run: |

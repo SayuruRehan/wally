@@ -22,10 +22,24 @@ echo "INSERT INTO sms(address,date,date_sent,read,type,body) VALUES('COMBANK',$m
 }
 
 echo "== Parser tests on Android's own regex engine"
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w $APP.debug.test/androidx.test.runner.AndroidJUnitRunner | tee out/instrumented.txt | tail -5
+adb install out/wally-test.apk
+adb install out/tests.apk
+adb shell am instrument -w -e notClass $APP.SelfUpdateTest $APP.debug.test/androidx.test.runner.AndroidJUnitRunner | tee out/instrumented.txt | tail -5
 grep -q '^OK (' out/instrumented.txt
+
+echo "== The app installs an update over itself"
+version() { adb shell dumpsys package $APP.debug | grep -m1 versionName | tr -d ' \r'; }
+version; adb shell appops set $APP.debug REQUEST_INSTALL_PACKAGES allow
+adb shell run-as $APP.debug sh -c "'mkdir -p files && echo kept > files/marker'"
+adb push out/new-debug.apk /data/local/tmp/newer.apk
+adb shell "cat /data/local/tmp/newer.apk | run-as $APP.debug sh -c 'mkdir -p cache && cat > cache/newer.apk'"
+adb shell am instrument -w -e class $APP.SelfUpdateTest $APP.debug.test/androidx.test.runner.AndroidJUnitRunner > out/selfupdate.txt 2>&1 &
+sleep 8; shot 8-update-prompt
+if screen | grep -q 'text="Update"'; then echo "Android asked for confirmation"; tap Update; fi
+for _ in $(seq 20); do [ "$(version)" = versionName=0.1.1 ] && break; sleep 1; done
+version; cat out/selfupdate.txt
+test "$(version)" = versionName=0.1.1
+test "$(adb shell run-as $APP.debug cat files/marker | tr -d '\r')" = kept
 adb uninstall $APP.debug
 
 echo "== Put messages in the inbox"
@@ -76,16 +90,16 @@ tap "Home"; wait_for "Spent"
 TOTAL=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1); echo "Total before update: $TOTAL"
 
 echo "== A message arrives while the app is closed"
-adb shell input keyevent HOME; adb shell am kill $APP
-if adb emu sms send COMBANK "Dear Cardholder, Purchase at LIVE TEST CAFE for LKR 100.00 on $(D 0) 06:20 AM has been authorised on your debit card ending #1234." | tee out/live.txt | grep -q OK; then
-  sleep 5; adb shell am start -W -n $APP/.MainActivity; tap Transactions; wait_for "Live Test Cafe"
-  adb logcat -d | grep -c "$APP" || true
-  # Both the receiver and the inbox scan have seen it by now. It must be there once.
-  test "$(screen | grep -oF 'text="Live Test Cafe"' | wc -l)" = 1
-  tap Home; TOTAL=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1); echo "Total with live message: $TOTAL"
-else
-  echo "::error::The emulator couldn't send an SMS from COMBANK"; exit 1
-fi
+adb shell input keyevent HOME; sleep 2
+adb shell "kill -9 \$(pidof $APP)"; sleep 1
+test -z "$(adb shell pidof $APP | tr -d '\r')"; echo "Wally isn't running"
+adb emu sms send COMBANK "Dear Cardholder, Purchase at LIVE TEST CAFE for LKR 100.00 on $(D 0) 06:20 AM has been authorised on your debit card ending #1234."
+sleep 6
+count() { adb shell "sqlite3 /data/data/$APP/databases/wally.db \"SELECT count(*) FROM txn WHERE merchant='Live Test Cafe'\"" | tr -d '\r'; }
+echo "Recorded before opening the app: $(count)"; test "$(count)" = 1
+adb shell am start -W -n $APP/.MainActivity; sleep 4
+echo "Recorded after the inbox scan too: $(count)"; test "$(count)" = 1
+tap Home; wait_for "Spent"; TOTAL=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1); echo "Total with live message: $TOTAL"
 
 echo "== Install the newer version over the old one"
 adb install -r out/new.apk
