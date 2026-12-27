@@ -133,11 +133,15 @@ B=$(screen | tr '>' '\n' | grep -F 'a month"' | head -1 | grep -oE 'bounds="[^"]
 set -- $B; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 wait_for "Add payment"; wait_for "Netflix"; shot 5-monthly
 tap "Add payment"; wait_for "Add a monthly payment"; shot 6-add-monthly
-adb shell input keyevent BACK; sleep 1; screen | grep -qF 'Add a monthly payment' && adb shell input keyevent BACK
-adb shell input keyevent BACK; sleep 1
+tap "Name"; adb shell input text Gym; adb shell input keyevent TAB; adb shell input text 5000
+adb shell input keyevent TAB; adb shell input text 5; adb shell input keyevent BACK; sleep 1
+tap "Add"; wait_for "added by you"
+expect "a payment added by hand is kept" "SELECT name||amountMinor||'-'||day FROM monthly" "Gym500000-5"
+adb shell input keyevent BACK; wait_for "Rs 8,412 a month"
 tap Transactions; wait_for "PickMe"; shot 7-transactions
 adb shell input swipe 500 1500 500 900 400; sleep 1
-tap Netflix; wait_for "Monthly payment"; shot 8-edit-foreign
+tap Netflix; wait_for "Amount in USD"; shot 8-edit-foreign
+adb shell input swipe 500 1500 500 500 400; wait_for "Monthly payment"
 adb shell input keyevent BACK; sleep 1
 
 echo "== A message arrives while the app is closed"
