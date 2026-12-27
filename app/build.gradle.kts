@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+    id("androidx.room")
 }
 
 // The release workflow sets this from the git tag. 1.2.3 becomes version code 10203.
@@ -53,7 +54,8 @@ android {
     dependenciesInfo { includeInApk = false; includeInBundle = false }
 }
 
-ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+// Commit these files: they are how migrations between versions get checked.
+room { schemaDirectory("$projectDir/schemas") }
 
 dependencies {
     implementation(project(":core"))
