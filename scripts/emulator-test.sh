@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the app on an emulator with made-up bank messages. Used by CI.
-set -euo pipefail
+set -Eeuo pipefail
 trap 'echo "::error::Failed at line $LINENO"' ERR
 APP=io.github.sayururehan.wally
 mkdir -p out

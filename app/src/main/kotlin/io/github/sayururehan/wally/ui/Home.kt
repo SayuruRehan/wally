@@ -81,7 +81,7 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onOpen: (Fi
         update?.let { UpdateCard(vm, it) }
         if (ui.reviews.isNotEmpty()) Notice(
             if (ui.reviews.size == 1) "1 bank message needs a look" else "${ui.reviews.size} bank messages need a look",
-            "Wally couldn't read them, so they aren't in your total.", onReview,
+            "Not in your total yet, because Wally couldn't read the wording.", onReview,
         )
         if (s.missingLkr > 0) Notice(
             if (s.missingLkr == 1) "1 foreign payment has no rupee amount" else "${s.missingLkr} foreign payments have no rupee amount",
@@ -112,8 +112,8 @@ private fun comparison(s: MonthSummary): String? {
     val before = s.previousMinor ?: return null
     val today = LocalDate.now()
     val last = s.month.minusMonths(1)
-    val period = if (s.month == YearMonth.from(today)) "by ${last.atDay(minOf(today.dayOfMonth, last.lengthOfMonth())).format(shortDay)}"
-    else "in ${last.format(DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH))}"
+    val name = last.format(DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH))
+    val period = if (s.month == YearMonth.from(today)) "at this point in $name" else "in $name"
     val diff = s.spentMinor - before
     return when {
         diff > 0 -> "${rs(diff)} more than $period"
