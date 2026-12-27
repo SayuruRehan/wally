@@ -7,6 +7,12 @@ A private expense tracker for Android, made for Sri Lanka. Wally reads the SMS a
 - **Learns your vendors.** Change a vendor's category once and it applies to all their payments.
 - **Updates itself.** New releases install over the old version and keep your data.
 
+<p>
+  <img src="docs/screenshots/home.jpg" width="240" alt="Home screen with this month's total, a chart by day and spending by category">
+  <img src="docs/screenshots/transactions.jpg" width="240" alt="List of transactions grouped by day">
+  <img src="docs/screenshots/edit.jpg" width="240" alt="Editing a payment's vendor and category">
+</p>
+
 Works with **Commercial Bank of Ceylon** (COMBANK). Other banks can be added, see below.
 
 ## Install

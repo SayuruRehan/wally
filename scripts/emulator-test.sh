@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the app on an emulator with made-up bank messages. Used by CI.
 set -Eeuo pipefail
-trap 'echo "::error::Failed at line $LINENO"' ERR
+trap 'echo "::error::Failed at line $LINENO" >&2' ERR
 APP=io.github.sayururehan.wally
 mkdir -p out
 
@@ -94,7 +94,7 @@ TOTAL=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1); echo "Total before upd
 echo "== A message arrives while the app is closed"
 adb shell input keyevent HOME; sleep 2
 adb shell "kill -9 \$(pidof $APP)"; sleep 1
-test -z "$(adb shell pidof $APP | tr -d '\r')"; echo "Wally isn't running"
+if adb shell pidof $APP; then echo "::error::Wally is still running"; exit 1; fi; echo "Wally isn't running"
 adb emu sms send COMBANK "Dear Cardholder, Purchase at LIVE TEST CAFE for LKR 100.00 on $(D 0) 06:20 AM has been authorised on your debit card ending #1234."
 sleep 6
 count() { adb shell "sqlite3 /data/data/$APP/databases/wally.db \"SELECT count(*) FROM txn WHERE merchant='Live Test Cafe'\"" | tr -d '\r'; }
