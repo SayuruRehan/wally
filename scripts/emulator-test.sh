@@ -190,6 +190,8 @@ adb shell dumpsys notification --noredact | grep -A60 "pkg=$APP" | grep -E 'andr
 grep -q "Charged twice at Live Test Cafe?" out/notification2.txt; echo "ok: the double charge notification appeared"
 adb shell am start -W -n $APP/.MainActivity; sleep 4
 expect "still two after another scan" "$LIVE" 2
+adb shell cmd statusbar collapse; adb shell input keyevent BACK; sleep 1; adb shell cmd statusbar collapse
+adb shell am start -W -n $APP/.MainActivity; sleep 2
 wait_for "Charged twice at Live Test Cafe?"; shot 18-double-charge
 
 echo "== Trends"
