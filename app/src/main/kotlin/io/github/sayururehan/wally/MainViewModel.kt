@@ -124,7 +124,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val before = settings.prefs.value
         settings.save(p)
         if (p.startDay != before.startDay) month.value = null
-        if (p.startDay != before.startDay || p.countCash != before.countCash) viewModelScope.launch { wally.limitAlerts.check(notify = false) }
+        if (p.startDay != before.startDay || p.countCash != before.countCash) viewModelScope.launch {
+            repo.carryBudget(Period.of(LocalDate.now(), before.startDay), Period.of(LocalDate.now(), p.startDay))
+            wally.limitAlerts.check(notify = false)
+        }
         if (p.convertForeign == before.convertForeign && p.bankCharge == before.bankCharge) return
         viewModelScope.launch { if (p.convertForeign) repo.convertForeign() else repo.clearEstimates() }
     }

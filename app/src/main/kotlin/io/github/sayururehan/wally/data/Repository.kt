@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.provider.Telephony.Sms
 import androidx.room.withTransaction
 import io.github.sayururehan.wally.core.Banks
+import io.github.sayururehan.wally.core.Budgets
 import io.github.sayururehan.wally.core.Category
 import io.github.sayururehan.wally.core.LimitUse
 import io.github.sayururehan.wally.core.Limits
@@ -181,6 +182,20 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         dao.upsert(i)
     }
     suspend fun saveGoal(g: Goal) = dao.upsert(g)
+
+    /**
+     * Changing the start day can move today into a month that began earlier, before the income and
+     * goal were entered. They still describe the user's present, so they come along.
+     */
+    suspend fun carryBudget(from: Period, to: Period) = db.withTransaction {
+        val incomes = dao.allIncomes()
+        val goals = dao.allGoals()
+        val income = Budgets.income(incomes, from)
+        if (income != null && Budgets.income(incomes, to) == null) dao.upsert(Income(to.month.toString(), once = false, income))
+        val goal = Budgets.goalEntry(goals, from)
+        if (goal != null && goals.none { it.month <= to.month.toString() }) dao.upsert(Goal(to.month.toString(), goal.percent, goal.amountMinor))
+    }
+
     /** Null removes the limit. */
     suspend fun saveLimit(c: Category, amountMinor: Long?) =
         if (amountMinor == null) dao.deleteLimit(c) else dao.upsert(CategoryLimit(c, amountMinor))

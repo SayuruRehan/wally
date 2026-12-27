@@ -174,7 +174,14 @@ expect "still once after the inbox scan" "$LIVE" 1
 tap Settings; wait_for "Starts on day"; shot 9-settings
 tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 25; sleep 1; shot 16-start-day
 adb shell cat /data/data/$APP/shared_prefs/wally.xml | grep -q 'name="startDay" value="25"'; echo "ok: the month starts on the 25th"
-adb shell input keyevent BACK; sleep 1; tap Home; wait_for "24"; shot 17-home-payday
+adb shell input keyevent BACK; sleep 1; tap Home; wait_for "Left to spend"; shot 17-home-payday
+# Keep only an income from this calendar month, then start the month on the last day, which is usually still to come.
+adb shell am force-stop $APP
+db "DELETE FROM income; DELETE FROM goal; INSERT INTO income VALUES(strftime('%Y-%m','now'),0,30000000); INSERT INTO goal VALUES(strftime('%Y-%m','now'),10.0,NULL)"
+adb shell "sed -i 's/name=\"startDay\" value=\"25\"/name=\"startDay\" value=\"1\"/' /data/data/$APP/shared_prefs/wally.xml"
+adb shell am start -W -n $APP/.MainActivity; wait_for "Left to spend"
+tap Settings; wait_for "Starts on day"; tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 31; sleep 2
+adb shell input keyevent BACK; sleep 1; tap Home; wait_for "Left to spend"; echo "ok: the budget follows a new start day"
 tap Settings; adb shell input swipe 500 1700 500 400 300; wait_for "You have version $VERSION"
 adb shell cmd uimode night yes; sleep 1; tap Home; shot 10-dark
 echo "All emulator checks passed" | tee out/result.txt
