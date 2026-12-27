@@ -14,7 +14,8 @@ class BudgetTest {
     private fun period(m: String, day: Int) = Period(YearMonth.parse(m), day)
     private data class In(override val month: String, override val amountMinor: Long, override val once: Boolean = false) : IncomeEntry
     private data class Go(override val month: String, override val percent: Double?, override val amountMinor: Long? = null) : GoalEntry
-    private inner class T(day: String, override val amountMinor: Long, override val category: Category = Category.FOOD) : Spend {
+    private inner class T(day: String, override val amountMinor: Long, override val category: Category = Category.FOOD) : Spend { override val id = 0L
+       
         override val type = TxnType.PURCHASE; override val currency = "LKR"; override val lkrMinor = amountMinor
         override val merchant = "Shop"; override val merchantKey = "shop"; override val excluded = false
         override val occurredAt = d(day).atTime(23, 30).atZone(zone).toInstant().toEpochMilli()

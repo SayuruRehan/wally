@@ -87,6 +87,18 @@ fun SettingsScreen(vm: MainViewModel, prefs: Prefs, smsAllowed: Boolean) {
                 vm.setPrefs(prefs.copy(countCash = it))
             }
         }
+        Section("Notifications") {
+            Toggle("Point out unusual payments", "Double charges, price rises and unusually large payments", prefs.paymentAlerts) {
+                vm.setPrefs(prefs.copy(paymentAlerts = it))
+            }
+            val canNotify by vm.canNotify.collectAsStateWithLifecycle()
+            if (!canNotify) {
+                Text("Android isn't letting Wally show notifications, so you'll only see these on Home.", color = muted)
+                OutlinedButton({
+                    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                }) { Text("Allow notifications") }
+            }
+        }
         Section("Foreign payments") {
             Toggle("Estimate in rupees", "Uses the exchange rate on the day of the payment. Only the date is sent, to a public rate service.", prefs.convertForeign) {
                 vm.setPrefs(prefs.copy(convertForeign = it))

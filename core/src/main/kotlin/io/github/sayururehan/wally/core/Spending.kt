@@ -8,6 +8,7 @@ import java.time.temporal.ChronoUnit
 
 /** What the totals need to know about a transaction. */
 interface Spend {
+    val id: Long
     val type: TxnType
     val amountMinor: Long
     val currency: String

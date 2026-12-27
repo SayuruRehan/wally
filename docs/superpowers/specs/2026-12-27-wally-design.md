@@ -29,3 +29,6 @@
 - The user's month starts on a day they set (1 to 31, or the last day of shorter months) and is stored under the calendar month it starts in. All totals, comparisons, limits and budgets follow it.
 - Left to spend = income - saving goal - spent - monthly payments still due before the month ends. Income and goals are stored with the month they start from, so changing one doesn't rewrite the past. Deposits are only offered as a suggestion for income, because some are the user's own money.
 - Limits warn once at 80% and once at 100% per month. The check runs when an SMS arrives. Nothing is announced for what the user sees while the app is open.
+- Trends compare a finished month with the average of up to three full months before it. The running month and a partly known first month are shown but never compared or averaged.
+- Payment alerts are worked out on the fly for the last two weeks. Only the ids of alerts already announced or marked as fine are stored.
+- Two SMS with the same text within two minutes are separate charges only if the inbox shows different sending times. The same sending time means one SMS delivered twice.

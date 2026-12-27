@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.sayururehan.wally.core.Alert
+import io.github.sayururehan.wally.core.Alerts
 import io.github.sayururehan.wally.core.Budget
 import io.github.sayururehan.wally.core.Budgets
 import io.github.sayururehan.wally.core.Category
@@ -15,6 +17,8 @@ import io.github.sayururehan.wally.core.MonthlyPayment
 import io.github.sayururehan.wally.core.MonthSummary
 import io.github.sayururehan.wally.core.Period
 import io.github.sayururehan.wally.core.Spending
+import io.github.sayururehan.wally.core.TrendMonth
+import io.github.sayururehan.wally.core.Trends
 import io.github.sayururehan.wally.core.TxnType
 import io.github.sayururehan.wally.data.Backup
 import io.github.sayururehan.wally.data.CategoryLimit
@@ -61,6 +65,9 @@ data class UiState(
     val history: List<Budget>,
     /** What the user usually spends per category. */
     val usual: Map<Category, Long>,
+    val alerts: List<Alert>,
+    /** Oldest first, ending with the running month. */
+    val trends: List<TrendMonth>,
 )
 
 data class Plan(val incomes: List<Income>, val goals: List<Goal>, val limits: List<CategoryLimit>)
@@ -75,6 +82,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val filter = MutableStateFlow(Filter())
     val smsAllowed = MutableStateFlow(repo.canReadSms())
     val skippedSms = MutableStateFlow(settings.skippedSms)
+    val canNotify = MutableStateFlow(Notifications.allowed(app))
+    val skippedNotifications = MutableStateFlow(settings.skippedNotifications)
     val importing = MutableStateFlow(false)
     val update = MutableStateFlow<Release?>(null)
     val updateStatus = Updater.status
@@ -83,7 +92,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val plan = combine(repo.incomes, repo.goals, repo.limits, ::Plan)
 
-    val state = combine(repo.txns, repo.reviews, settings.prefs, month, combine(repo.monthly, plan, ::Pair)) { txns, reviews, prefs, m, (choices, plan) ->
+    val state = combine(repo.txns, repo.reviews, settings.prefs, month, combine(repo.monthly, plan, settings.dismissed, ::Triple)) { txns, reviews, prefs, m, (choices, plan, dismissed) ->
         val today = LocalDate.now()
         val current = Period.of(today, prefs.startDay)
         val shown = m?.let { Period(it, prefs.startDay) } ?: current
@@ -98,12 +107,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             plan = plan,
             history = Budgets.history(txns, current, zone, prefs.countCash, plan.incomes, plan.goals),
             usual = Limits.usual(txns, current, zone, prefs.countCash),
+            alerts = if (prefs.paymentAlerts) Alerts.find(txns, monthly, System.currentTimeMillis()).filter { it.id !in dismissed } else emptyList(),
+            trends = Trends.months(txns, current, zone, prefs.countCash),
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Runs whenever the app comes to the front. */
     fun refresh() {
         smsAllowed.value = repo.canReadSms()
+        canNotify.value = Notifications.allowed(getApplication())
         viewModelScope.launch {
             if (smsAllowed.value) {
                 importing.value = settings.scannedTo == 0L
@@ -113,6 +125,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.cleanVendors(BuildConfig.VERSION_CODE)
             repo.convertForeign()
             wally.limitAlerts.check(notify = false) // The user is looking at the app, so there's no need.
+            wally.paymentAlerts.check(notify = false)
         }
         val due = System.currentTimeMillis() - settings.updateCheckedAt > 86_400_000L
         if (settings.prefs.value.checkUpdates && due) checkForUpdate(quiet = true)
@@ -120,6 +133,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun show(p: Period) { month.value = p.month.takeIf { p != state.value?.current } }
     fun skipSms() { settings.skippedSms = true; skippedSms.value = true }
+    fun skipNotifications() { settings.skippedNotifications = true; skippedNotifications.value = true }
+    fun dismiss(a: Alert) = settings.dismiss(a.id)
     fun setPrefs(p: Prefs) {
         val before = settings.prefs.value
         settings.save(p)

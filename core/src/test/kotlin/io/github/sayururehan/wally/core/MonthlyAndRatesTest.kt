@@ -10,7 +10,8 @@ import org.junit.Test
 
 class MonthlyAndRatesTest {
     private val zone = ZoneId.of("Asia/Colombo")
-    private inner class T(val day: String, override val merchant: String, override val amountMinor: Long, override val category: Category, override val currency: String = "LKR") : Spend {
+    private inner class T(val day: String, override val merchant: String, override val amountMinor: Long, override val category: Category, override val currency: String = "LKR") : Spend { override val id = 0L
+       
         override val type = TxnType.PURCHASE
         override val merchantKey = Merchant.keyOf(merchant)
         override val lkrMinor = amountMinor.takeIf { currency == "LKR" }

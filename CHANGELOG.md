@@ -2,6 +2,18 @@
 
 The top section is shown in the app when it offers the update.
 
+## 0.4.0
+
+- Trends: spending for the last 12 months, in total or by category, with what changed and which vendor was behind it.
+- Alerts for a possible double charge, a subscription that costs more, and unusually large payments.
+- Two charges for the same amount in the same minute are now both counted.
+
+Also new if you're updating from 0.2.0:
+
+- What's left to spend, once you add your income and a saving goal.
+- Limits per category, with notifications at 80% and 100%.
+- Your month can start on any day, such as payday. Set it in Settings.
+
 ## 0.3.0
 
 - See what's left to spend. Add your income and Home shows how much you can still spend, in total and per day, after your saving goal and the bills still due.

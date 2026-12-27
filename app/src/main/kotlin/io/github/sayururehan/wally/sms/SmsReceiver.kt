@@ -7,6 +7,7 @@ import android.provider.Telephony
 import io.github.sayururehan.wally.WallyApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Android starts this for each incoming SMS, even when the app is closed. */
@@ -20,8 +21,14 @@ class SmsReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                wally.repository.handleSms(sender, body, parts.first().timestampMillis)
+                val repeated = wally.repository.handleSms(sender, body, parts.first().timestampMillis)
+                if (repeated) {
+                    // The same text again is either one SMS delivered twice or a second charge. The inbox tells which.
+                    delay(4_000) // Gives the messaging app time to store it.
+                    wally.repository.scanInbox()
+                }
                 wally.limitAlerts.check(notify = true)
+                wally.paymentAlerts.check(notify = true)
             } finally {
                 pending.finish()
             }

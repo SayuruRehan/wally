@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Telephony.Sms
 import androidx.room.withTransaction
+import io.github.sayururehan.wally.core.Alert
+import io.github.sayururehan.wally.core.Alerts
 import io.github.sayururehan.wally.core.Banks
 import io.github.sayururehan.wally.core.Budgets
 import io.github.sayururehan.wally.core.Category
@@ -12,6 +14,7 @@ import io.github.sayururehan.wally.core.LimitUse
 import io.github.sayururehan.wally.core.Limits
 import io.github.sayururehan.wally.core.Merchant
 import io.github.sayururehan.wally.core.Merchants
+import io.github.sayururehan.wally.core.Monthly
 import io.github.sayururehan.wally.core.ParseResult
 import io.github.sayururehan.wally.core.ParsedTxn
 import io.github.sayururehan.wally.core.Period
@@ -43,21 +46,46 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     fun canReadSms() = listOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
         .all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    /** Records one message. Safe to call more than once with the same message. */
-    suspend fun handleSms(sender: String, body: String, sentAt: Long) = writing.withLock {
+    /**
+     * Records one message. Safe to call more than once with the same message.
+     * Returns true if the same text was already recorded moments ago.
+     */
+    suspend fun handleSms(sender: String, body: String, sentAt: Long): Boolean = writing.withLock {
         db.withTransaction { store(sender, body, sentAt) }
     }
 
-    private suspend fun store(sender: String, body: String, sentAt: Long) {
-        val bank = Banks.forSender(sender) ?: return
+    private suspend fun store(sender: String, body: String, sentAt: Long): Boolean {
+        val bank = Banks.forSender(sender) ?: return false
         val result = bank.parse(body)
-        if (result == ParseResult.Ignored) return
+        if (result == ParseResult.Ignored) return false
         val hash = fingerprint(sender, body)
-        if (dao.seen(hash, sentAt - SAME_MESSAGE_MS, sentAt + SAME_MESSAGE_MS)) return
+        if (dao.seen(hash, sentAt - SAME_MESSAGE_MS, sentAt + SAME_MESSAGE_MS)) return true
         dao.insert(SeenSms(hash, sentAt))
         when (result) {
             is ParseResult.Transaction -> record(result.txn, bank.bankName, sentAt)
             else -> dao.insert(Review(sender = sender, body = body, sentAt = sentAt))
+        }
+        return false
+    }
+
+    /**
+     * Two charges in the same minute bring two messages with the same text. [store] keeps the first.
+     * This adds the others if the inbox shows the bank sent them at different times. One SMS that the
+     * network delivered twice has the same sending time, so it stays one entry.
+     */
+    private suspend fun storeRepeats(sender: String, body: String, sentTimes: List<Long>) {
+        val bank = Banks.forSender(sender) ?: return
+        val txn = (bank.parse(body) as? ParseResult.Transaction)?.txn ?: return
+        val hash = fingerprint(sender, body)
+        var rest = sentTimes.distinct().sorted()
+        while (rest.isNotEmpty()) {
+            val group = rest.takeWhile { it <= rest.first() + SAME_MESSAGE_MS }
+            rest = rest.drop(group.size)
+            val seen = dao.seenTimes(hash, group.first() - SAME_MESSAGE_MS, group.last() + SAME_MESSAGE_MS)
+            group.filter { it !in seen }.take((group.size - seen.size).coerceAtLeast(0)).forEach { at ->
+                dao.insert(SeenSms(hash, at))
+                record(txn, bank.bankName, at)
+            }
         }
     }
 
@@ -94,6 +122,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         val senders = Banks.all.joinToString(" OR ") { "${Sms.ADDRESS} LIKE ?" }
         val args = Banks.all.map { it.senderLike } + since.toString()
         val found = mutableListOf<Triple<String, String, Long>>()
+        val sentTimes = mutableMapOf<Pair<String, String>, MutableList<Long>>()
         context.contentResolver.query(
             Sms.Inbox.CONTENT_URI, arrayOf(Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.DATE_SENT),
             "($senders) AND ${Sms.DATE} >= ?", args.toTypedArray(), "${Sms.DATE} ASC",
@@ -105,9 +134,15 @@ class Repository(private val context: Context, private val db: WallyDb, private 
                 val sent = c.getLong(3).takeIf { it > 0 } ?: arrived
                 newest = maxOf(newest, arrived)
                 found += Triple(sender, body, sent)
+                if (c.getLong(3) > 0) sentTimes.getOrPut(sender to body) { mutableListOf() } += sent
             }
         }
-        writing.withLock { db.withTransaction { found.forEach { (s, b, t) -> store(s, b, t) } } }
+        writing.withLock {
+            db.withTransaction {
+                found.forEach { (s, b, t) -> store(s, b, t) }
+                sentTimes.filterValues { it.size > 1 }.forEach { (message, times) -> storeRepeats(message.first, message.second, times) }
+            }
+        }
         settings.scannedTo = newest
     }
 
@@ -199,6 +234,13 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     /** Null removes the limit. */
     suspend fun saveLimit(c: Category, amountMinor: Long?) =
         if (amountMinor == null) dao.deleteLimit(c) else dao.upsert(CategoryLimit(c, amountMinor))
+
+    /** Payments worth checking, without those the user has marked as fine. */
+    suspend fun alerts(): List<Alert> {
+        val txns = dao.allTxns()
+        val monthly = Monthly.list(txns, dao.allMonthly(), LocalDate.now(), ZoneId.systemDefault())
+        return Alerts.find(txns, monthly, System.currentTimeMillis()).filter { it.id !in settings.dismissed.value }
+    }
 
     /** How much of each limit is used in the period that contains [today]. */
     suspend fun limitUse(today: LocalDate): Pair<Period, List<LimitUse>> {

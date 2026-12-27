@@ -27,16 +27,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sayururehan.wally.Filter
 import io.github.sayururehan.wally.MainViewModel
+import io.github.sayururehan.wally.R
 import io.github.sayururehan.wally.data.Review
 import io.github.sayururehan.wally.data.Txn
 
-enum class Tab(val label: String, val icon: ImageVector) {
+enum class Tab(val label: String, private val vector: ImageVector?) {
     HOME("Home", Icons.Filled.Home),
     TRANSACTIONS("Transactions", Icons.AutoMirrored.Filled.List),
-    SETTINGS("Settings", Icons.Filled.Settings),
+    TRENDS("Trends", null),
+    SETTINGS("Settings", Icons.Filled.Settings);
+
+    val icon: ImageVector @Composable get() = vector ?: ImageVector.vectorResource(R.drawable.ic_trends)
 }
 
 /** What the editor is open for: an existing entry, a message from Review, or something new. */
@@ -123,8 +128,9 @@ fun App(vm: MainViewModel) {
     ) { padding ->
         Box(Modifier.padding(padding)) {
             when (tab) {
-                Tab.HOME -> HomeScreen(vm, ui, onReview = { reviewing = true }, onMonthly = { showMonthly = true }, onBudget = { showBudget = true }, onOpen = { open(Tab.TRANSACTIONS, it) })
+                Tab.HOME -> HomeScreen(vm, ui, onReview = { reviewing = true }, onMonthly = { showMonthly = true }, onBudget = { showBudget = true }, onOpen = { open(Tab.TRANSACTIONS, it) }, onEdit = { editing = Editing(txn = it) })
                 Tab.TRANSACTIONS -> TransactionsScreen(vm, ui, onEdit = { editing = Editing(txn = it) })
+                Tab.TRENDS -> TrendsScreen(ui, onOpen = { open(Tab.TRANSACTIONS, it) })
                 Tab.SETTINGS -> SettingsScreen(vm, ui.prefs, smsAllowed)
             }
         }

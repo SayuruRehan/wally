@@ -6,6 +6,8 @@ A private expense tracker for Android, made for Sri Lanka. Wally reads the SMS a
 - **Private.** No account, no server, no analytics. Wally goes online only for new versions and exchange rates, and you can turn both off.
 - **Learns your vendors.** Change a vendor's category once and it applies to all their payments.
 - **Shows what's left to spend.** Add your income and a saving goal, set limits per category, and start your month on payday.
+- **Shows trends.** See 12 months at a glance, and which vendor is behind a change.
+- **Points out odd payments.** Possible double charges, price rises and unusually large payments.
 - **Finds monthly payments.** Subscriptions and regular bills are listed for you, and you can add your own.
 - **Converts foreign payments.** Estimated in rupees at the rate on the day you paid.
 - **Updates itself.** New releases install over the old version and keep your data.

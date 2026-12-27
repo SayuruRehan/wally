@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "txn", indices = [Index("occurredAt"), Index("merchantKey")])
 data class Txn(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @PrimaryKey(autoGenerate = true) override val id: Long = 0,
     override val type: TxnType,
     override val amountMinor: Long,
     override val currency: String,
@@ -148,6 +148,8 @@ interface WallyDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM seen_sms WHERE hash = :hash AND sentAt BETWEEN :from AND :to)")
     suspend fun seen(hash: String, from: Long, to: Long): Boolean
+    @Query("SELECT sentAt FROM seen_sms WHERE hash = :hash AND sentAt BETWEEN :from AND :to")
+    suspend fun seenTimes(hash: String, from: Long, to: Long): List<Long>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insert(s: SeenSms)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertSeen(s: List<SeenSms>)
     @Query("SELECT * FROM seen_sms") suspend fun allSeen(): List<SeenSms>

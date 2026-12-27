@@ -17,6 +17,8 @@ data class Prefs(
     val bankCharge: Double,
     /** The day of the month that the user's month starts on, 1 to 31. */
     val startDay: Int,
+    /** Point out double charges, price rises and unusually large payments. */
+    val paymentAlerts: Boolean,
 )
 
 class Settings(context: Context) {
@@ -24,7 +26,7 @@ class Settings(context: Context) {
     private val state = MutableStateFlow(
         Prefs(
             sp.getBoolean("countCash", true), sp.getBoolean("checkUpdates", true), sp.getBoolean("convertForeign", true),
-            sp.getString("bankCharge", null)?.toDoubleOrNull() ?: Rates.DEFAULT_CHARGE, sp.getInt("startDay", 1),
+            sp.getString("bankCharge", null)?.toDoubleOrNull() ?: Rates.DEFAULT_CHARGE, sp.getInt("startDay", 1), sp.getBoolean("paymentAlerts", true),
         ),
     )
     val prefs: StateFlow<Prefs> = state
@@ -33,7 +35,7 @@ class Settings(context: Context) {
         sp.edit {
             putBoolean("countCash", p.countCash); putBoolean("checkUpdates", p.checkUpdates)
             putBoolean("convertForeign", p.convertForeign); putString("bankCharge", p.bankCharge.toString())
-            putInt("startDay", p.startDay)
+            putInt("startDay", p.startDay); putBoolean("paymentAlerts", p.paymentAlerts)
         }
         state.value = p
     }
@@ -53,6 +55,28 @@ class Settings(context: Context) {
         sp.getString("warned:${c.name}", null)?.split(":")?.takeIf { it.size == 2 && it[0] == p.start.toString() }?.get(1)?.toIntOrNull() ?: 0
 
     fun setWarned(c: Category, p: Period, level: Int) = sp.edit { putString("warned:${c.name}", "${p.start}:$level") }
+
+    /** Ids of payment alerts the user has already been told about. */
+    var announced: Set<String>
+        get() = sp.getStringSet("announced", null).orEmpty().toSet()
+        set(v) = sp.edit { putStringSet("announced", v) }
+
+    private val dismissedState = MutableStateFlow(sp.getStringSet("dismissed", null).orEmpty().toSet())
+    /** Ids of payment alerts the user has marked as fine. */
+    val dismissed: StateFlow<Set<String>> = dismissedState
+
+    fun dismiss(id: String) {
+        // Alerts only cover two weeks, so older ids can go. The third part of an id is the payment's time.
+        val old = System.currentTimeMillis() - 30 * 86_400_000L
+        val ids = dismissedState.value.filter { (it.split(":").getOrNull(2)?.toLongOrNull() ?: 0) > old }.toSet() + id
+        sp.edit { putStringSet("dismissed", ids) }
+        dismissedState.value = ids
+    }
+
+    /** Set if the user said no to notifications on the Home screen. */
+    var skippedNotifications: Boolean
+        get() = sp.getBoolean("skippedNotifications", false)
+        set(v) = sp.edit { putBoolean("skippedNotifications", v) }
 
     var updateCheckedAt: Long
         get() = sp.getLong("updateCheckedAt", 0)

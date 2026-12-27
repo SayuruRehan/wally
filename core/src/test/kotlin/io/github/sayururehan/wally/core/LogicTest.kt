@@ -15,7 +15,8 @@ class LogicTest {
         override val type: TxnType, override val amountMinor: Long, val day: String,
         override val merchant: String = "Shop", override val category: Category = Category.OTHER,
         override val currency: String = "LKR", override val lkrMinor: Long? = amountMinor, override val excluded: Boolean = false,
-    ) : Spend {
+    ) : Spend { override val id = 0L
+       
         override val merchantKey = Merchant.keyOf(merchant)
         override val occurredAt = LocalDate.parse(day).atTime(12, 0).atZone(ZoneId.of("Asia/Colombo")).toInstant().toEpochMilli()
     }

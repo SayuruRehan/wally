@@ -13,6 +13,11 @@ wait_for() {
   for _ in $(seq 20); do if screen | grep -qF "$1"; then return; fi; sleep 1; done
   echo "::error::Never saw on screen: $1"; screen | grep -oE 'text="[^"]+"' | head -60; adb logcat -d -t 200 '*:E'; shot failure; exit 1
 }
+scroll_to() { # Scrolls down from the top until the text is on screen.
+  adb shell input swipe 500 600 500 1800 150; adb shell input swipe 500 600 500 1800 150; sleep 1
+  for _ in $(seq 12); do if screen | grep -qF "$1"; then sleep 1; return; fi; adb shell input swipe 500 1500 500 900 400; done
+  wait_for "$1"
+}
 tap() {
   local b; b=$(screen | tr '>' '\n' | grep -F -e "text=\"$1\"" -e "content-desc=\"$1\"" | tail -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ')
   # shellcheck disable=SC2086
@@ -55,7 +60,7 @@ D() { TZ=Asia/Colombo date -d "$1 days ago" +%d/%m/%y; }
   p 0 "PICKME COLOMBO LK" "LKR 640.00"
   p 1 "KEELLS SUPER NUGEGODA LK" "LKR 8,420.50"
   p 2 "MINTPAY COLOMBO LK" "LKR 3,333.33"
-  p 3 "NETFLIX.COM +15550100000 US" "USD 9.99"
+  p 3 "NETFLIX.COM +15550100000 US" "USD 11.99"
   p 34 "NETFLIX.COM +15550100000 US" "USD 9.99"
   p 64 "NETFLIX.COM +15550100000 US" "USD 9.99"
   p 6 "SOME APP +15550100000 US" "LKR 1,000.00"
@@ -125,9 +130,13 @@ adb shell am force-stop $APP
 R() { TZ=Asia/Colombo date -d "$1 days ago" +%F; }
 db "INSERT INTO rate VALUES('$(R 3)','USD',330.0),('$(R 34)','USD',320.0),('$(R 64)','USD',300.0)"
 adb shell am start -W -n $APP/.MainActivity; wait_for "Spent"; sleep 3
-expect "estimates" "SELECT group_concat(lkrMinor) FROM (SELECT lkrMinor FROM txn WHERE currency='USD' AND lkrEstimated ORDER BY occurredAt DESC)" "341208,330869,310190"
-shot 3-home
-wait_for "Next: Netflix"
+expect "estimates" "SELECT group_concat(lkrMinor) FROM (SELECT lkrMinor FROM txn WHERE currency='USD' AND lkrEstimated ORDER BY occurredAt DESC)" "409518,330869,310190"
+wait_for "Netflix costs more now"; wait_for "USD 11.99 this time, up from USD 9.99."; shot 3-home
+tap "Open payment"; wait_for "Amount in USD"; adb shell input keyevent BACK; sleep 1
+tap "It's fine"; sleep 1
+if screen | grep -qF "costs more now"; then echo "::error::The alert is still there"; exit 1; fi; echo "ok: an alert can be dismissed"
+wait_for "Hear about unusual payments"; tap "Not now"
+scroll_to "Next: Netflix"
 B=$(screen | tr '>' '\n' | grep -F 'a month"' | head -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ')
 # shellcheck disable=SC2086
 set -- $B; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
@@ -137,7 +146,7 @@ tap "Name"; adb shell input text Gym; adb shell input keyevent TAB; adb shell in
 adb shell input keyevent TAB; adb shell input text 5; adb shell input keyevent BACK; sleep 1
 tap "Add"; wait_for "added by you"
 expect "a payment added by hand is kept" "SELECT name||amountMinor||'-'||day FROM monthly" "Gym500000-5"
-adb shell input keyevent BACK; wait_for "Rs 8,412 a month"
+adb shell input keyevent BACK; scroll_to "Rs 9,095 a month"
 tap Transactions; wait_for "PickMe"; shot 7-transactions
 adb shell input swipe 500 1500 500 900 400; sleep 1
 tap Netflix; wait_for "Amount in USD"; shot 8-edit-foreign
@@ -155,7 +164,7 @@ expect "the goal is saved" "SELECT percent FROM goal" "20.0"
 tap "Eating out"; tap "Rupees per month"; adb shell input text 2200; sleep 1; tap Save; sleep 1
 expect "the limit is saved" "SELECT amountMinor FROM category_limit WHERE category='FOOD'" 220000
 shot 12-budget; adb shell input swipe 500 1800 500 400 300; shot 13-budget-lower
-adb shell input keyevent BACK; wait_for "Left to spend"; wait_for "Close to your limit"; shot 14-home-budget
+adb shell input keyevent BACK; wait_for "Left to spend"; shot 14-home-budget; scroll_to "Close to your limit"
 
 echo "== A message arrives while the app is closed"
 adb shell input keyevent HOME; sleep 2
@@ -171,6 +180,23 @@ adb shell cmd statusbar expand-notifications; shot 15-notification; adb shell cm
 adb shell am start -W -n $APP/.MainActivity; sleep 4
 expect "still once after the inbox scan" "$LIVE" 1
 
+echo "== The same shop charges twice in one minute"
+adb shell input keyevent HOME; sleep 2
+adb shell "kill -9 \$(pidof $APP)"; sleep 1
+adb emu sms send COMBANK "Dear Cardholder, Purchase at LIVE TEST CAFE for LKR 100.00 on $(D 0) 06:20 AM has been authorised on your debit card ending #1234."
+sleep 14
+expect "the second charge is recorded" "$LIVE" 2
+adb shell dumpsys notification --noredact | grep -A60 "pkg=$APP" | grep -E 'android.(title|text)=' | tee out/notification2.txt | head -8
+grep -q "Charged twice at Live Test Cafe?" out/notification2.txt; echo "ok: the double charge notification appeared"
+adb shell am start -W -n $APP/.MainActivity; sleep 4
+expect "still two after another scan" "$LIVE" 2
+wait_for "Charged twice at Live Test Cafe?"; shot 18-double-charge
+
+echo "== Trends"
+tap Trends; wait_for "What changed"; shot 19-trends
+adb shell input swipe 500 1700 500 700 400; shot 20-trends-lower
+adb shell input swipe 500 700 500 1700 300; sleep 1; tap Entertainment; sleep 1; shot 21-trends-category
+
 tap Settings; wait_for "Starts on day"; shot 9-settings
 tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 25; sleep 1; shot 16-start-day
 adb shell cat /data/data/$APP/shared_prefs/wally.xml | grep -q 'name="startDay" value="25"'; echo "ok: the month starts on the 25th"
@@ -183,5 +209,5 @@ adb shell am start -W -n $APP/.MainActivity; wait_for "Left to spend"
 tap Settings; wait_for "Starts on day"; tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 31; sleep 2
 adb shell input keyevent BACK; sleep 1; tap Home; wait_for "Left to spend"; echo "ok: the budget follows a new start day"
 tap Settings; adb shell input swipe 500 1700 500 400 300; wait_for "You have version $VERSION"
-adb shell cmd uimode night yes; sleep 1; tap Home; shot 10-dark
+adb shell cmd uimode night yes; sleep 1; tap Home; shot 10-dark; tap Trends; shot 22-trends-dark
 echo "All emulator checks passed" | tee out/result.txt
