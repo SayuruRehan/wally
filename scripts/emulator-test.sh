@@ -49,11 +49,12 @@ D() { TZ=Asia/Colombo date -d "$1 days ago" +%d/%m/%y; }
   sms 3 "Bill settlement LKR 2,300.00 processed ref 88213"
 } > out/seed.sql
 adb push out/seed.sql /data/local/tmp/seed.sql
-SMSDB=/data/user_de/0/com.android.providers.telephony/databases/mmssms.db
+SMSDB=/data/user/0/com.android.providers.telephony/databases/mmssms.db
 adb shell content query --uri content://sms/inbox --projection _id || true # Makes Android create the database.
 adb shell "sqlite3 $SMSDB < /data/local/tmp/seed.sql"
 N=$(adb shell "sqlite3 $SMSDB 'SELECT count(*) FROM sms WHERE type=1'" | tr -d '\r')
 echo "Messages in the inbox: $N"; test "$N" = 14
+adb shell content query --uri content://sms/inbox --projection address:date | tail -2
 
 echo "== First start"
 adb install out/old.apk
