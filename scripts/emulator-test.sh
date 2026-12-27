@@ -96,7 +96,7 @@ wait_for "Allow SMS access"; shot 1-welcome-old
 adb shell pm grant $APP android.permission.READ_SMS
 adb shell pm grant $APP android.permission.RECEIVE_SMS
 adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity
-wait_for "bank messages need a look"
+wait_for "1 bank message needs a look"
 tap Transactions; wait_for "Uber Eats"
 expect "the one-time code wasn't recorded" "SELECT count(*) FROM txn WHERE amountMinor=7700000" 0
 adb shell input swipe 500 1700 500 700 400; sleep 1
@@ -108,9 +108,9 @@ BEFORE=$(db "$SPENT"); COUNT=$(db "SELECT count(*) FROM txn"); echo "Before the 
 echo "== Update to $VERSION"
 adb install -r out/new.apk
 adb shell am start -W -n $APP/.MainActivity; wait_for "Spent"; sleep 3
-expect "the database was upgraded" "PRAGMA user_version" 2
-expect "nothing was lost, and 3 waiting messages were read" "SELECT count(*) FROM txn" $((COUNT + 3))
-expect "the withdrawal and one transfer were added to spending" "$SPENT" $((BEFORE + 500000 + 700000))
+expect "the database was upgraded" "PRAGMA user_version" 3
+expect "nothing was lost" "SELECT count(*) FROM txn" "$COUNT"
+expect "spending is unchanged" "$SPENT" "$BEFORE"
 expect "the vendor choice survived" "SELECT category FROM txn WHERE merchantKey='zebraholdings'" SHOPPING
 expect "ATM name" "SELECT merchant FROM txn WHERE type='WITHDRAWAL'" "ATM Moratuwa"
 expect "a code sent twice is one transfer" "SELECT count(*) FROM txn WHERE merchant='Online bank transfer'" 1
@@ -144,6 +144,19 @@ tap Netflix; wait_for "Amount in USD"; shot 8-edit-foreign
 adb shell input swipe 500 1500 500 500 400; wait_for "Monthly payment"
 adb shell input keyevent BACK; sleep 1
 
+echo "== Income, saving goal and a limit"
+adb shell pm grant $APP android.permission.POST_NOTIFICATIONS
+tap Home; adb shell input swipe 500 700 500 1700 300; sleep 1
+tap "How much can you still spend?"; wait_for "Saving goal"
+tap "Income"; wait_for "Recent deposits"; shot 11-income; tap "Rupees per month"; adb shell input text 200000; sleep 1; tap Save; sleep 1
+expect "income is saved, for earlier months too" "SELECT once||amountMinor||(month<strftime('%Y-%m','now')) FROM income" "0200000001"
+tap "Saving goal"; tap "Percent of income"; adb shell input text 20; sleep 1; tap Save; sleep 1
+expect "the goal is saved" "SELECT percent FROM goal" "20.0"
+tap "Eating out"; tap "Rupees per month"; adb shell input text 2200; sleep 1; tap Save; sleep 1
+expect "the limit is saved" "SELECT amountMinor FROM category_limit WHERE category='FOOD'" 220000
+shot 12-budget; adb shell input swipe 500 1800 500 400 300; shot 13-budget-lower
+adb shell input keyevent BACK; wait_for "Left to spend"; wait_for "Close to your limit"; shot 14-home-budget
+
 echo "== A message arrives while the app is closed"
 adb shell input keyevent HOME; sleep 2
 adb shell "kill -9 \$(pidof $APP)"; sleep 1
@@ -152,9 +165,15 @@ adb emu sms send COMBANK "Dear Cardholder, Purchase at LIVE TEST CAFE for LKR 10
 sleep 6
 LIVE="SELECT count(*) FROM txn WHERE merchant='Live Test Cafe'"
 expect "recorded before opening the app" "$LIVE" 1
+adb shell dumpsys notification --noredact | grep -A60 "pkg=$APP" | grep -E 'android.(title|text)=' | head -4 | tee out/notification.txt
+grep -q "Eating out: limit reached" out/notification.txt; echo "ok: the limit notification appeared"
+adb shell cmd statusbar expand-notifications; shot 15-notification; adb shell cmd statusbar collapse; sleep 1
 adb shell am start -W -n $APP/.MainActivity; sleep 4
 expect "still once after the inbox scan" "$LIVE" 1
 
 tap Settings; wait_for "You have version $VERSION"; shot 9-settings
-adb shell cmd uimode night yes; tap Home; shot 10-dark
+tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 25; sleep 1; shot 16-start-day
+adb shell cat /data/data/$APP/shared_prefs/wally.xml | grep -q 'name="startDay" value="25"'; echo "ok: the month starts on the 25th"
+adb shell input keyevent BACK; sleep 1; tap Home; wait_for "24"; shot 17-home-payday
+adb shell cmd uimode night yes; sleep 1; shot 10-dark
 echo "All emulator checks passed" | tee out/result.txt

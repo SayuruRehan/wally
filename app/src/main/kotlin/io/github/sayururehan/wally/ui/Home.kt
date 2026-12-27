@@ -49,17 +49,16 @@ import io.github.sayururehan.wally.MainViewModel
 import io.github.sayururehan.wally.UiState
 import io.github.sayururehan.wally.core.Money
 import io.github.sayururehan.wally.core.MonthSummary
+import io.github.sayururehan.wally.core.Period
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val monthName = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
 private val shortDay = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-private fun rs(minor: Long) = Money.format(minor, cents = false)
+internal fun rs(minor: Long) = Money.format(minor, cents = false)
 
 @Composable
-fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onMonthly: () -> Unit, onOpen: (Filter) -> Unit) {
+fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onMonthly: () -> Unit, onBudget: () -> Unit, onOpen: (Filter) -> Unit) {
     val s = ui.summary
     val importing by vm.importing.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
@@ -67,13 +66,17 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onMonthly: 
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        MonthPicker(s.month, ui.firstMonth, vm::showMonth)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        MonthPicker(s.period, ui.first, ui.current, vm::show)
+        val running = ui.budget?.takeIf { !it.finished }
+        if (running != null) LeftToSpend(running, comparison(s), onBudget)
+        else Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Spent", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(rs(s.spentMinor), style = MaterialTheme.typography.displayMedium, maxLines = 1)
             comparison(s)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (s.moneyInMinor > 0) Text("${rs(s.moneyInMinor)} came in", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (ui.budget != null) Text(savedText(ui.budget), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else if (s.moneyInMinor > 0) Text("${rs(s.moneyInMinor)} came in", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (ui.budget == null && ui.txns.isNotEmpty()) BudgetInvite(onBudget)
         if (importing) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Reading your past bank messages…")
             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -86,24 +89,27 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onMonthly: 
         if (s.missingLkr > 0) Notice(
             if (s.missingLkr == 1) "1 foreign payment has no rupee amount" else "${s.missingLkr} foreign payments have no rupee amount",
             if (ui.prefs.convertForeign) "Not in your total yet. Wally will try the exchange rate again when you're online." else "Add the rupee amount to include it in your total.",
-        ) { onOpen(Filter(month = s.month, needsRupees = true)) }
+        ) { onOpen(Filter(period = s.period, needsRupees = true)) }
 
+        if (ui.limits.isNotEmpty()) Section("Limits") {
+            ui.limits.forEach { l -> LimitRow(l) { onOpen(Filter(category = l.category, period = s.period)) } }
+        }
         if (ui.txns.isNotEmpty()) MonthlySummary(ui.monthly, onMonthly)
         if (s.byCategory.isEmpty()) {
             Text(
                 if (ui.txns.isEmpty()) "Nothing here yet. Your next card payment will show up as soon as the bank's SMS arrives."
-                else "No spending in ${s.month.format(monthName)}.",
+                else "No spending in ${s.period.label}.",
                 style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
             Section("Day by day") { DayChart(s) }
             Section("Categories") {
                 val max = s.byCategory.maxOf { it.minor }
-                s.byCategory.forEach { c -> BarRow(c.key.label, c.minor, max) { onOpen(Filter(category = c.key, month = s.month)) } }
+                s.byCategory.forEach { c -> BarRow(c.key.label, c.minor, max) { onOpen(Filter(category = c.key, period = s.period)) } }
             }
             Section("Top vendors") {
                 val top = s.byMerchant.filter { it.minor > 0 }.take(6)
-                top.forEach { v -> BarRow(v.key, v.minor, top.first().minor) { onOpen(Filter(query = v.key, month = s.month)) } }
+                top.forEach { v -> BarRow(v.key, v.minor, top.first().minor) { onOpen(Filter(query = v.key, period = s.period)) } }
             }
         }
     }
@@ -111,10 +117,9 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onReview: () -> Unit, onMonthly: 
 
 private fun comparison(s: MonthSummary): String? {
     val before = s.previousMinor ?: return null
-    val today = LocalDate.now()
-    val last = s.month.minusMonths(1)
-    val name = last.format(DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH))
-    val period = if (s.month == YearMonth.from(today)) "at this point in $name" else "in $name"
+    val calendar = s.period.startDay == 1
+    val last = if (calendar) s.period.previous().month.format(DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH)) else "the month before"
+    val period = if (LocalDate.now() in s.period) "at this point in $last" else "in $last"
     val diff = s.spentMinor - before
     return when {
         diff > 0 -> "${rs(diff)} more than $period"
@@ -124,14 +129,14 @@ private fun comparison(s: MonthSummary): String? {
 }
 
 @Composable
-private fun MonthPicker(month: YearMonth, first: YearMonth, onPick: (YearMonth) -> Unit) = Row(
+private fun MonthPicker(shown: Period, first: Period, current: Period, onPick: (Period) -> Unit) = Row(
     Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically,
 ) {
-    IconButton(onClick = { onPick(month.minusMonths(1)) }, enabled = month > first) {
+    IconButton(onClick = { onPick(shown.previous()) }, enabled = shown.month > first.month) {
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous month")
     }
-    Text(month.format(monthName), style = MaterialTheme.typography.titleMedium)
-    IconButton(onClick = { onPick(month.plusMonths(1)) }, enabled = month < YearMonth.now()) {
+    Text(shown.label, style = MaterialTheme.typography.titleMedium)
+    IconButton(onClick = { onPick(shown.next()) }, enabled = shown.month < current.month) {
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month")
     }
 }
@@ -174,7 +179,7 @@ private fun BarRow(label: String, minor: Long, max: Long, onClick: () -> Unit) =
 private fun DayChart(s: MonthSummary) {
     val days = s.byDay
     val peak = days.indices.maxBy { days[it] }
-    var picked by remember(s.month) { mutableStateOf<Int?>(null) }
+    var picked by remember(s.period) { mutableStateOf<Int?>(null) }
     val shown = picked ?: peak
     val bar = chartColor
     val faded = bar.copy(alpha = 0.45f)
@@ -182,12 +187,12 @@ private fun DayChart(s: MonthSummary) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
         Text(
-            s.month.atDay(shown + 1).format(shortDay) + ": " + rs(days[shown]) + if (picked == null) ", your biggest day" else "",
+            s.period.start.plusDays(shown.toLong()).format(shortDay) + ": " + rs(days[shown]) + if (picked == null) ", your biggest day" else "",
             color = muted,
         )
         Canvas(
             Modifier.fillMaxWidth().height(128.dp).padding(top = 12.dp)
-                .semantics { contentDescription = "Spending per day. Biggest day ${peak + 1}, ${rs(days[peak])}. Tap a day to see its total." }
+                .semantics { contentDescription = "Spending per day. Biggest day ${s.period.start.plusDays(peak.toLong()).format(shortDay)}, ${rs(days[peak])}. Tap a day to see its total." }
                 .pointerInput(days) {
                     detectTapGestures { p -> picked = (p.x / size.width * days.size).toInt().coerceIn(days.indices) }
                 },
@@ -205,7 +210,9 @@ private fun DayChart(s: MonthSummary) {
             drawLine(line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween) {
-            listOf(1, days.size / 2, days.size).forEach { Text("$it", style = MaterialTheme.typography.labelMedium, color = muted) }
+            listOf(0, days.size / 2, days.size - 1).map { s.period.start.plusDays(it.toLong()) }.forEach {
+                Text(if (s.period.startDay == 1) "${it.dayOfMonth}" else it.format(shortDay), style = MaterialTheme.typography.labelMedium, color = muted)
+            }
         }
     }
 }

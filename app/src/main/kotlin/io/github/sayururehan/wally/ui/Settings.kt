@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sayururehan.wally.BuildConfig
 import io.github.sayururehan.wally.MainViewModel
+import io.github.sayururehan.wally.core.Period
 import io.github.sayururehan.wally.data.Prefs
 import io.github.sayururehan.wally.update.Release
 import io.github.sayururehan.wally.update.Updater
@@ -63,6 +64,18 @@ fun SettingsScreen(vm: MainViewModel, prefs: Prefs, smsAllowed: Boolean) {
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        Section("Your month") {
+            var day by rememberSaveable { mutableStateOf(prefs.startDay.toString()) }
+            fun valid(s: String) = s.toIntOrNull()?.takeIf { it in 1..31 }
+            OutlinedTextField(
+                day, { day = it; valid(it)?.let { v -> vm.setPrefs(prefs.copy(startDay = v)) } }, Modifier.fillMaxWidth(),
+                label = { Text("Starts on day") }, singleLine = true, isError = valid(day) == null,
+                supportingText = {
+                    Text(valid(day)?.let { "Your current month is ${Period.of(LocalDate.now(), it).label}. Use your payday to budget from one salary to the next." } ?: "Enter a day from 1 to 31")
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+        }
         Section("Bank messages") {
             if (smsAllowed) Text("Reading alerts from Commercial Bank.", color = muted)
             else {

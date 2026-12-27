@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 /** What the totals need to know about a transaction. */
 interface Spend {
@@ -21,14 +22,14 @@ interface Spend {
 data class Slice<T>(val key: T, val minor: Long, val count: Int)
 
 data class MonthSummary(
-    val month: YearMonth,
+    val period: Period,
     val spentMinor: Long,
     val moneyInMinor: Long,
-    /** Last month's spending, up to the same day if [month] is still running. Null if there is no earlier data. */
+    /** Spending in the period before, up to the same day if [period] is still running. Null if there is no earlier data. */
     val previousMinor: Long?,
     val byCategory: List<Slice<Category>>,
     val byMerchant: List<Slice<String>>,
-    /** One entry per day of the month. */
+    /** One entry per day of the period. */
     val byDay: List<Long>,
     /** Foreign spending with no rupee value yet, so not part of [spentMinor]. */
     val missingLkr: Int,
@@ -47,26 +48,33 @@ object Spending {
         }
     }
 
-    fun summarise(all: List<Spend>, month: YearMonth, today: LocalDate, zone: ZoneId, countCash: Boolean): MonthSummary {
-        fun day(t: Spend) = Instant.ofEpochMilli(t.occurredAt).atZone(zone).toLocalDate()
-        val dated = all.map { it to day(it) }
-        val here = dated.filter { YearMonth.from(it.second) == month }
+    /** Counted spending by category, for every period that has any. */
+    fun byPeriod(all: List<Spend>, startDay: Int, zone: ZoneId, countCash: Boolean): Map<YearMonth, Map<Category, Long>> =
+        all.groupBy { Period.of(day(it, zone), startDay).month }.mapValues { (_, list) ->
+            list.groupBy { it.category }.mapValues { (_, l) -> l.sumOf { countedMinor(it, countCash) } }.filterValues { it != 0L }
+        }.filterValues { it.isNotEmpty() }
+
+    private fun day(t: Spend, zone: ZoneId) = Instant.ofEpochMilli(t.occurredAt).atZone(zone).toLocalDate()
+
+    fun summarise(all: List<Spend>, period: Period, today: LocalDate, zone: ZoneId, countCash: Boolean): MonthSummary {
+        val dated = all.map { it to day(it, zone) }
+        val here = dated.filter { it.second in period }
         val counted = here.map { (t, d) -> Triple(t, d, countedMinor(t, countCash)) }.filter { it.third != 0L }
 
-        val before = month.minusMonths(1)
-        val lastDay = if (month == YearMonth.from(today)) today.dayOfMonth else 31
-        val previous = dated.filter { YearMonth.from(it.second) == before && it.second.dayOfMonth <= lastDay }
-        val hasEarlier = dated.any { it.second < month.atDay(1) }
+        val before = period.previous()
+        val until = if (today in period) minOf(before.end, before.start.plusDays(ChronoUnit.DAYS.between(period.start, today) + 1)) else before.end
+        val previous = dated.filter { it.second in before && it.second < until }
+        val hasEarlier = dated.any { it.second < period.start }
 
-        val days = LongArray(month.lengthOfMonth())
-        counted.forEach { (_, d, v) -> days[d.dayOfMonth - 1] += v }
+        val days = LongArray(period.days)
+        counted.forEach { (_, d, v) -> days[ChronoUnit.DAYS.between(period.start, d).toInt()] += v }
 
         fun <K> slices(key: (Spend) -> K) = counted.groupBy { key(it.first) }
             .map { (k, v) -> Slice(k, v.sumOf { it.third }, v.size) }
             .sortedByDescending { it.minor }
 
         return MonthSummary(
-            month = month,
+            period = period,
             spentMinor = counted.sumOf { it.third },
             moneyInMinor = here.filter { it.first.type == TxnType.CREDIT && !it.first.excluded }.sumOf { it.first.lkrMinor ?: 0 },
             previousMinor = if (hasEarlier) previous.sumOf { countedMinor(it.first, countCash) } else null,

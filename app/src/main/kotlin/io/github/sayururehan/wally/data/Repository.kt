@@ -7,17 +7,22 @@ import android.provider.Telephony.Sms
 import androidx.room.withTransaction
 import io.github.sayururehan.wally.core.Banks
 import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.LimitUse
+import io.github.sayururehan.wally.core.Limits
 import io.github.sayururehan.wally.core.Merchant
 import io.github.sayururehan.wally.core.Merchants
 import io.github.sayururehan.wally.core.ParseResult
 import io.github.sayururehan.wally.core.ParsedTxn
+import io.github.sayururehan.wally.core.Period
 import io.github.sayururehan.wally.core.Rates
+import io.github.sayururehan.wally.core.Spending
 import io.github.sayururehan.wally.core.TxnType
 import io.github.sayururehan.wally.dayOf
 import io.github.sayururehan.wally.net.RateTable
 import java.io.IOException
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,6 +35,9 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     val txns = dao.txns()
     val reviews = dao.reviews()
     val monthly = dao.monthly()
+    val incomes = dao.incomes()
+    val goals = dao.goals()
+    val limits = dao.limits()
 
     fun canReadSms() = listOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
         .all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -168,6 +176,25 @@ class Repository(private val context: Context, private val db: WallyDb, private 
 
     suspend fun saveMonthly(m: MonthlyEntry) = dao.upsert(m)
 
+    suspend fun saveIncome(i: Income) = db.withTransaction {
+        if (!i.once) dao.deleteOnce(i.month) // The new amount applies to this month too.
+        dao.upsert(i)
+    }
+    suspend fun saveGoal(g: Goal) = dao.upsert(g)
+    /** Null removes the limit. */
+    suspend fun saveLimit(c: Category, amountMinor: Long?) =
+        if (amountMinor == null) dao.deleteLimit(c) else dao.upsert(CategoryLimit(c, amountMinor))
+
+    /** How much of each limit is used in the period that contains [today]. */
+    suspend fun limitUse(today: LocalDate): Pair<Period, List<LimitUse>> {
+        val prefs = settings.prefs.value
+        val period = Period.of(today, prefs.startDay)
+        val limits = dao.allLimits().associate { it.category to it.amountMinor }
+        if (limits.isEmpty()) return period to emptyList()
+        val spent = Spending.byPeriod(dao.allTxns(), prefs.startDay, ZoneId.systemDefault(), prefs.countCash)[period.month].orEmpty()
+        return period to Limits.use(limits, spent)
+    }
+
     /**
      * Saves an edited or new entry. Changing the vendor name or category of a bank entry applies to
      * every entry from that vendor when [forVendor] is set.
@@ -187,7 +214,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     suspend fun dismiss(r: Review) = dao.deleteReview(r.id)
 
     suspend fun export(): String = Backup.write(db.withTransaction {
-        Backup.Data(dao.allTxns(), dao.allRules(), dao.allReviews(), dao.allSeen(), dao.allMonthly())
+        Backup.Data(dao.allTxns(), dao.allRules(), dao.allReviews(), dao.allSeen(), dao.allMonthly(), dao.allIncomes(), dao.allGoals(), dao.allLimits(), settings.prefs.value.startDay)
     })
 
     /** Replaces everything. The file is read completely first, so a bad file changes nothing. */
@@ -196,9 +223,12 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         writing.withLock {
             db.withTransaction {
                 dao.clearTxns(); dao.clearRules(); dao.clearReviews(); dao.clearSeen(); dao.clearMonthly()
+                dao.clearIncomes(); dao.clearGoals(); dao.clearLimits()
                 dao.insertAll(data.txns); dao.upsertRules(data.rules); dao.insertReviews(data.reviews); dao.insertSeen(data.seen); dao.upsertMonthly(data.monthly)
+                dao.upsertIncomes(data.incomes); dao.upsertGoals(data.goals); dao.upsertLimits(data.limits)
             }
         }
+        data.startDay?.let { settings.save(settings.prefs.value.copy(startDay = it)) }
         settings.cleanedBy = 0 // The backup may be from an older version.
         settings.scannedTo = 0 // Pick up messages that are newer than the backup.
         return data.txns.size

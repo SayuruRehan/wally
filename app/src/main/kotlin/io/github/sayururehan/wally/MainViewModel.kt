@@ -4,14 +4,22 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.sayururehan.wally.core.Budget
+import io.github.sayururehan.wally.core.Budgets
 import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.LimitUse
+import io.github.sayururehan.wally.core.Limits
 import io.github.sayururehan.wally.core.Merchants
 import io.github.sayururehan.wally.core.Monthly
 import io.github.sayururehan.wally.core.MonthlyPayment
 import io.github.sayururehan.wally.core.MonthSummary
+import io.github.sayururehan.wally.core.Period
 import io.github.sayururehan.wally.core.Spending
 import io.github.sayururehan.wally.core.TxnType
 import io.github.sayururehan.wally.data.Backup
+import io.github.sayururehan.wally.data.CategoryLimit
+import io.github.sayururehan.wally.data.Goal
+import io.github.sayururehan.wally.data.Income
 import io.github.sayururehan.wally.data.MonthlyEntry
 import io.github.sayururehan.wally.data.Prefs
 import io.github.sayururehan.wally.data.Review
@@ -35,23 +43,35 @@ import kotlinx.coroutines.withContext
 val zone: ZoneId get() = ZoneId.systemDefault()
 fun dayOf(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
 
-data class Filter(val query: String = "", val category: Category? = null, val month: YearMonth? = null, val needsRupees: Boolean = false)
+data class Filter(val query: String = "", val category: Category? = null, val period: Period? = null, val needsRupees: Boolean = false)
 
 data class UiState(
     val txns: List<Txn>,
     val reviews: List<Review>,
     val summary: MonthSummary,
-    val firstMonth: YearMonth,
+    val first: Period,
+    val current: Period,
     val prefs: Prefs,
     val monthly: List<MonthlyPayment>,
+    /** For the period on screen. Null until the user enters an income for it. */
+    val budget: Budget?,
+    val limits: List<LimitUse>,
+    val plan: Plan,
+    /** Finished periods, newest first. */
+    val history: List<Budget>,
+    /** What the user usually spends per category. */
+    val usual: Map<Category, Long>,
 )
+
+data class Plan(val incomes: List<Income>, val goals: List<Goal>, val limits: List<CategoryLimit>)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val wally = app as WallyApp
     private val repo = wally.repository
     private val settings = wally.settings
 
-    private val month = MutableStateFlow(YearMonth.now())
+    /** The period on screen. Null means the current one. */
+    private val month = MutableStateFlow<YearMonth?>(null)
     val filter = MutableStateFlow(Filter())
     val smsAllowed = MutableStateFlow(repo.canReadSms())
     val skippedSms = MutableStateFlow(settings.skippedSms)
@@ -61,13 +81,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** A short message to show once at the bottom of the screen. */
     val notice = MutableStateFlow<String?>(null)
 
-    val state = combine(repo.txns, repo.reviews, settings.prefs, month, repo.monthly) { txns, reviews, prefs, m, choices ->
+    private val plan = combine(repo.incomes, repo.goals, repo.limits, ::Plan)
+
+    val state = combine(repo.txns, repo.reviews, settings.prefs, month, combine(repo.monthly, plan, ::Pair)) { txns, reviews, prefs, m, (choices, plan) ->
+        val today = LocalDate.now()
+        val current = Period.of(today, prefs.startDay)
+        val shown = m?.let { Period(it, prefs.startDay) } ?: current
+        val summary = Spending.summarise(txns, shown, today, zone, prefs.countCash)
+        val monthly = Monthly.list(txns, choices, today, zone)
         UiState(
-            txns, reviews,
-            Spending.summarise(txns, m, LocalDate.now(), zone, prefs.countCash),
-            txns.lastOrNull()?.let { YearMonth.from(dayOf(it.occurredAt)) } ?: YearMonth.now(),
-            prefs,
-            Monthly.list(txns, choices, LocalDate.now(), zone),
+            txns, reviews, summary,
+            first = txns.lastOrNull()?.let { Period.of(dayOf(it.occurredAt), prefs.startDay) } ?: current,
+            current = current, prefs = prefs, monthly = monthly,
+            budget = Budgets.of(shown, today, summary.spentMinor, plan.incomes, plan.goals, monthly),
+            limits = Limits.use(plan.limits.associate { it.category to it.amountMinor }, summary.byCategory.associate { it.key to it.minor }),
+            plan = plan,
+            history = Budgets.history(txns, current, zone, prefs.countCash, plan.incomes, plan.goals),
+            usual = Limits.usual(txns, current, zone, prefs.countCash),
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -82,16 +112,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.retryReviews()
             repo.cleanVendors(BuildConfig.VERSION_CODE)
             repo.convertForeign()
+            wally.limitAlerts.check(notify = false) // The user is looking at the app, so there's no need.
         }
         val due = System.currentTimeMillis() - settings.updateCheckedAt > 86_400_000L
         if (settings.prefs.value.checkUpdates && due) checkForUpdate(quiet = true)
     }
 
-    fun showMonth(m: YearMonth) { month.value = m }
+    fun show(p: Period) { month.value = p.month.takeIf { p != state.value?.current } }
     fun skipSms() { settings.skippedSms = true; skippedSms.value = true }
     fun setPrefs(p: Prefs) {
         val before = settings.prefs.value
         settings.save(p)
+        if (p.startDay != before.startDay) month.value = null
+        if (p.startDay != before.startDay || p.countCash != before.countCash) viewModelScope.launch { wally.limitAlerts.check(notify = false) }
         if (p.convertForeign == before.convertForeign && p.bankCharge == before.bankCharge) return
         viewModelScope.launch { if (p.convertForeign) repo.convertForeign() else repo.clearEstimates() }
     }
@@ -103,6 +136,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             MonthlyEntry(t.merchantKey, t.merchant, t.category, t.currency, t.amountMinor, dayOf(t.occurredAt).dayOfMonth, hidden = !monthly),
         )
         repo.convertForeign()
+    }
+    /** [from] is the first period the income applies to. */
+    fun saveIncome(from: Period, once: Boolean, amountMinor: Long) =
+        viewModelScope.launch { repo.saveIncome(Income(from.month.toString(), once, amountMinor)) }
+    fun saveGoal(from: Period, percent: Double?, amountMinor: Long?) =
+        viewModelScope.launch { repo.saveGoal(Goal(from.month.toString(), percent, amountMinor)) }
+    fun saveLimit(c: Category, amountMinor: Long?) = viewModelScope.launch {
+        repo.saveLimit(c, amountMinor)
+        wally.limitAlerts.check(notify = false)
     }
     fun addMonthly(name: String, amountMinor: Long, day: Int) = viewModelScope.launch {
         val known = Merchants.identify(name, TxnType.PURCHASE)

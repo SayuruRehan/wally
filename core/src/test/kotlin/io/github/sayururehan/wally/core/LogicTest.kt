@@ -20,7 +20,7 @@ class LogicTest {
         override val occurredAt = LocalDate.parse(day).atTime(12, 0).atZone(ZoneId.of("Asia/Colombo")).toInstant().toEpochMilli()
     }
     private fun sum(vararg t: T, today: String = "2026-12-15", month: String = "2026-12", cash: Boolean = true) =
-        Spending.summarise(t.toList(), YearMonth.parse(month), LocalDate.parse(today), zone, cash)
+        Spending.summarise(t.toList(), Period(YearMonth.parse(month), 1), LocalDate.parse(today), zone, cash)
 
     @Test fun totalsCountOnlySpending() {
         val s = sum(

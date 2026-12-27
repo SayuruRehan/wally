@@ -29,7 +29,7 @@ jobs:
       - name: Build the app, and other versions to test updating
         env:
           # The commit of the last release. Raise it after each release.
-          PREVIOUS_RELEASE: "1545896"
+          PREVIOUS_RELEASE: "63a5ea1"
         run: |
           mkdir -p out
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --console=plain
@@ -63,6 +63,14 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: bash scripts/emulator-test.sh
+      - name: TEMPORARY screenshots in the log
+        if: always()
+        run: |
+          sudo apt-get install -y imagemagick >/dev/null 2>&1
+          for f in out/*.png; do
+            convert "$f" -resize 480x -quality 60 /tmp/s.jpg
+            echo "IMG $(basename "$f" .png)"; base64 -w 4000 /tmp/s.jpg | sed 's/^/B64 /'; echo "IMGEND"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: wally-ci, path: out, if-no-files-found: ignore }

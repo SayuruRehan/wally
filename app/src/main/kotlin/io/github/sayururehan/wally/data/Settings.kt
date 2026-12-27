@@ -2,6 +2,8 @@ package io.github.sayururehan.wally.data
 
 import android.content.Context
 import androidx.core.content.edit
+import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.Period
 import io.github.sayururehan.wally.core.Rates
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +15,8 @@ data class Prefs(
     val convertForeign: Boolean,
     /** The percentage the bank adds to the exchange rate. */
     val bankCharge: Double,
+    /** The day of the month that the user's month starts on, 1 to 31. */
+    val startDay: Int,
 )
 
 class Settings(context: Context) {
@@ -20,7 +24,7 @@ class Settings(context: Context) {
     private val state = MutableStateFlow(
         Prefs(
             sp.getBoolean("countCash", true), sp.getBoolean("checkUpdates", true), sp.getBoolean("convertForeign", true),
-            sp.getString("bankCharge", null)?.toDoubleOrNull() ?: Rates.DEFAULT_CHARGE,
+            sp.getString("bankCharge", null)?.toDoubleOrNull() ?: Rates.DEFAULT_CHARGE, sp.getInt("startDay", 1),
         ),
     )
     val prefs: StateFlow<Prefs> = state
@@ -29,6 +33,7 @@ class Settings(context: Context) {
         sp.edit {
             putBoolean("countCash", p.countCash); putBoolean("checkUpdates", p.checkUpdates)
             putBoolean("convertForeign", p.convertForeign); putString("bankCharge", p.bankCharge.toString())
+            putInt("startDay", p.startDay)
         }
         state.value = p
     }
@@ -42,6 +47,12 @@ class Settings(context: Context) {
     var cleanedBy: Int
         get() = sp.getInt("cleanedBy", 0)
         set(v) = sp.edit { putInt("cleanedBy", v) }
+
+    /** The highest limit warning (0, 80 or 100) already given for a category in a period. */
+    fun warned(c: Category, p: Period): Int =
+        sp.getString("warned:${c.name}", null)?.split(":")?.takeIf { it.size == 2 && it[0] == p.start.toString() }?.get(1)?.toIntOrNull() ?: 0
+
+    fun setWarned(c: Category, p: Period, level: Int) = sp.edit { putString("warned:${c.name}", "${p.start}:$level") }
 
     var updateCheckedAt: Long
         get() = sp.getLong("updateCheckedAt", 0)

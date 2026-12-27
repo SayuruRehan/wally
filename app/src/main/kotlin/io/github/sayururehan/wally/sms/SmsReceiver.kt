@@ -16,11 +16,12 @@ class SmsReceiver : BroadcastReceiver() {
         val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)?.filterNotNull().orEmpty()
         val sender = parts.firstOrNull()?.displayOriginatingAddress ?: return
         val body = parts.joinToString("") { it.displayMessageBody.orEmpty() }
-        val repository = (context.applicationContext as WallyApp).repository
+        val wally = context.applicationContext as WallyApp
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                repository.handleSms(sender, body, parts.first().timestampMillis)
+                wally.repository.handleSms(sender, body, parts.first().timestampMillis)
+                wally.limitAlerts.check(notify = true)
             } finally {
                 pending.finish()
             }

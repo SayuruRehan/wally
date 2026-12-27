@@ -49,7 +49,6 @@ import io.github.sayururehan.wally.data.Txn
 import io.github.sayururehan.wally.dayOf
 import java.time.Instant
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -66,7 +65,7 @@ private fun Txn.needsRupees() = lkrMinor == null && !excluded && type != TxnType
 
 private fun Filter.matches(t: Txn): Boolean {
     if (category != null && t.category != category) return false
-    if (month != null && YearMonth.from(dayOf(t.occurredAt)) != month) return false
+    if (period != null && dayOf(t.occurredAt) !in period) return false
     if (needsRupees && !t.needsRupees()) return false
     val q = query.trim()
     return q.isEmpty() || t.merchant.contains(q, true) || t.note.contains(q, true) || t.category.label.contains(q, true) ||
@@ -88,9 +87,9 @@ fun TransactionsScreen(vm: MainViewModel, ui: UiState, onEdit: (Txn) -> Unit) {
                 if (filter.query.isNotEmpty()) IconButton({ vm.filter.value = filter.copy(query = "") }) { Icon(Icons.Filled.Close, "Clear search") }
             },
         )
-        if (filter.category != null || filter.month != null || filter.needsRupees) Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
-            filter.month?.let { m ->
-                InputChip(true, { vm.filter.value = filter.copy(month = null) }, { Text(m.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH))) },
+        if (filter.category != null || filter.period != null || filter.needsRupees) Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+            filter.period?.let { p ->
+                InputChip(true, { vm.filter.value = filter.copy(period = null) }, { Text(p.label) },
                     trailingIcon = { Icon(Icons.Filled.Close, "Remove") })
             }
             if (filter.needsRupees) InputChip(

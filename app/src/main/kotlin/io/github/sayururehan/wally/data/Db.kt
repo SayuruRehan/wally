@@ -16,6 +16,8 @@ import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.Upsert
 import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.GoalEntry
+import io.github.sayururehan.wally.core.IncomeEntry
 import io.github.sayururehan.wally.core.MonthlyChoice
 import io.github.sayururehan.wally.core.Spend
 import io.github.sayururehan.wally.core.TxnType
@@ -74,6 +76,16 @@ data class MonthlyEntry(
     override val hidden: Boolean,
 ) : MonthlyChoice
 
+/** Months are named by the calendar month they start in, such as 2026-12. */
+@Entity(tableName = "income", primaryKeys = ["month", "once"])
+data class Income(override val month: String, override val once: Boolean, override val amountMinor: Long) : IncomeEntry
+
+@Entity(tableName = "goal")
+data class Goal(@PrimaryKey override val month: String, override val percent: Double?, override val amountMinor: Long?) : GoalEntry
+
+@Entity(tableName = "category_limit")
+data class CategoryLimit(@PrimaryKey val category: Category, val amountMinor: Long)
+
 @Dao
 interface WallyDao {
     @Query("SELECT * FROM txn ORDER BY occurredAt DESC, id DESC") fun txns(): Flow<List<Txn>>
@@ -96,6 +108,24 @@ interface WallyDao {
     @Query("UPDATE txn SET merchantKey = :to WHERE merchantKey = :from") suspend fun rekey(from: String, to: String)
     @Query("SELECT * FROM rate WHERE day = :day AND currency = :currency") suspend fun rate(day: String, currency: String): Rate?
     @Upsert suspend fun upsert(r: Rate)
+
+    @Query("SELECT * FROM income") fun incomes(): Flow<List<Income>>
+    @Query("SELECT * FROM income") suspend fun allIncomes(): List<Income>
+    @Upsert suspend fun upsert(i: Income)
+    @Upsert suspend fun upsertIncomes(i: List<Income>)
+    @Query("DELETE FROM income WHERE month = :month AND once") suspend fun deleteOnce(month: String)
+    @Query("DELETE FROM income") suspend fun clearIncomes()
+    @Query("SELECT * FROM goal") fun goals(): Flow<List<Goal>>
+    @Query("SELECT * FROM goal") suspend fun allGoals(): List<Goal>
+    @Upsert suspend fun upsert(g: Goal)
+    @Upsert suspend fun upsertGoals(g: List<Goal>)
+    @Query("DELETE FROM goal") suspend fun clearGoals()
+    @Query("SELECT * FROM category_limit") fun limits(): Flow<List<CategoryLimit>>
+    @Query("SELECT * FROM category_limit") suspend fun allLimits(): List<CategoryLimit>
+    @Upsert suspend fun upsert(l: CategoryLimit)
+    @Upsert suspend fun upsertLimits(l: List<CategoryLimit>)
+    @Query("DELETE FROM category_limit WHERE category = :c") suspend fun deleteLimit(c: Category)
+    @Query("DELETE FROM category_limit") suspend fun clearLimits()
 
     @Query("SELECT * FROM monthly") fun monthly(): Flow<List<MonthlyEntry>>
     @Query("SELECT * FROM monthly") suspend fun allMonthly(): List<MonthlyEntry>
@@ -131,8 +161,11 @@ interface WallyDao {
 // When a table changes, raise the version and add a Migration. Never allow destructive migration:
 // an update must not lose data.
 @Database(
-    entities = [Txn::class, VendorRule::class, Review::class, SeenSms::class, Rate::class, MonthlyEntry::class],
-    version = 2, exportSchema = true, autoMigrations = [AutoMigration(from = 1, to = 2)],
+    entities = [
+        Txn::class, VendorRule::class, Review::class, SeenSms::class, Rate::class, MonthlyEntry::class,
+        Income::class, Goal::class, CategoryLimit::class,
+    ],
+    version = 3, exportSchema = true, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class WallyDb : RoomDatabase() {
     abstract fun dao(): WallyDao

@@ -2,6 +2,13 @@
 
 The top section is shown in the app when it offers the update.
 
+## 0.3.0
+
+- See what's left to spend. Add your income and Home shows how much you can still spend, in total and per day, after your saving goal and the bills still due.
+- Saving goal, as a percentage or a fixed amount, with a record of the months you reached it.
+- Limits per category, with a notification at 80% and at 100%.
+- Your month can start on any day, such as payday. Set it in Settings.
+
 ## 0.2.0
 
 - Foreign payments are estimated in rupees, using the exchange rate on the day you paid plus your bank's charge.

@@ -4,7 +4,7 @@
 
 **Goals.** Read Commercial Bank SMS (live and past), find the vendor, categorise, show spending in LKR, install updates from GitHub Releases without losing data, stay small.
 
-**Not goals.** Accounts, servers, sync, analytics, Play Store, monetisation, budgets, iPhone.
+**Not goals.** Accounts, servers, sync, analytics, Play Store, monetisation, iPhone.
 
 **It has failed if** any SMS or transaction data leaves the phone, a purchase OTP or declined payment is counted as spending, or an update loses data.
 
@@ -26,3 +26,6 @@
 - Android cloud backup is off. Backup is a JSON file the user saves themselves.
 - `Http.kt` is the only networking code, limited to GitHub and jsDelivr. The rate request carries only a date. The updater checks at most daily, when the app is opened, and can be turned off.
 - Android accepts an update only if it is signed with the same key as the installed app.
+- The user's month starts on a day they set (1 to 31, or the last day of shorter months) and is stored under the calendar month it starts in. All totals, comparisons, limits and budgets follow it.
+- Left to spend = income - saving goal - spent - monthly payments still due before the month ends. Income and goals are stored with the month they start from, so changing one doesn't rewrite the past. Deposits are only offered as a suggestion for income, because some are the user's own money.
+- Limits warn once at 80% and once at 100% per month. The check runs when an SMS arrives. Nothing is announced for what the user sees while the app is open.

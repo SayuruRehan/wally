@@ -8,10 +8,13 @@ import org.json.JSONObject
 
 /** The backup file format: plain JSON the user can open and read. */
 object Backup {
-    class Data(val txns: List<Txn>, val rules: List<VendorRule>, val reviews: List<Review>, val seen: List<SeenSms>, val monthly: List<MonthlyEntry>)
+    class Data(
+        val txns: List<Txn>, val rules: List<VendorRule>, val reviews: List<Review>, val seen: List<SeenSms>,
+        val monthly: List<MonthlyEntry>, val incomes: List<Income>, val goals: List<Goal>, val limits: List<CategoryLimit>, val startDay: Int?,
+    )
     class InvalidBackup(message: String) : Exception(message)
 
-    private const val FORMAT = 2
+    private const val FORMAT = 3
 
     fun write(d: Data): String = JSONObject().apply {
         put("app", "wally")
@@ -30,6 +33,12 @@ object Backup {
             put("merchantKey", m.merchantKey); put("name", m.name); put("category", m.category.name); put("currency", m.currency)
             put("amountMinor", m.amountMinor); put("day", m.day); put("hidden", m.hidden)
         })
+        put("income", d.incomes.toJson { i -> put("month", i.month); put("once", i.once); put("amountMinor", i.amountMinor) })
+        put("goals", d.goals.toJson { g ->
+            put("month", g.month); put("percent", g.percent ?: JSONObject.NULL); put("amountMinor", g.amountMinor ?: JSONObject.NULL)
+        })
+        put("limits", d.limits.toJson { l -> put("category", l.category.name); put("amountMinor", l.amountMinor) })
+        d.startDay?.let { put("startDay", it) }
     }.toString(1)
 
     fun read(text: String): Data = try {
@@ -56,6 +65,13 @@ object Backup {
                     it.getLong("amountMinor"), it.getInt("day"), it.getBoolean("hidden"),
                 )
             }.orEmpty(),
+            // Added in format 3.
+            incomes = o.optJSONArray("income")?.map { Income(it.getString("month"), it.getBoolean("once"), it.getLong("amountMinor")) }.orEmpty(),
+            goals = o.optJSONArray("goals")?.map { g ->
+                Goal(g.getString("month"), if (g.isNull("percent")) null else g.getDouble("percent"), if (g.isNull("amountMinor")) null else g.getLong("amountMinor"))
+            }.orEmpty(),
+            limits = o.optJSONArray("limits")?.map { CategoryLimit(Category.of(it.getString("category")), it.getLong("amountMinor")) }.orEmpty(),
+            startDay = o.optInt("startDay").takeIf { it in 1..31 },
         )
     } catch (_: JSONException) {
         throw InvalidBackup("This file is damaged or isn't a Wally backup.")

@@ -9,5 +9,6 @@ import io.github.sayururehan.wally.update.Updater
 class WallyApp : Application() {
     val settings by lazy { Settings(this) }
     val repository by lazy { Repository(this, WallyDb.open(this), settings) }
+    val limitAlerts by lazy { LimitAlerts(this, repository, settings) }
     val updater by lazy { Updater(this) }
 }

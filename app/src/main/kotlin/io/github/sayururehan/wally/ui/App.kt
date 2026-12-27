@@ -51,6 +51,7 @@ fun App(vm: MainViewModel) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var editing by remember { mutableStateOf<Editing?>(null) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
+    var showBudget by rememberSaveable { mutableStateOf(false) }
     var showMonthly by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
@@ -89,6 +90,11 @@ fun App(vm: MainViewModel) {
         MonthlyScreen(ui.monthly, onBack = { showMonthly = false }, onAdd = vm::addMonthly, onRemove = vm::removeMonthly)
         return
     }
+    if (showBudget) {
+        BackHandler { showBudget = false }
+        BudgetScreen(vm, ui, onBack = { showBudget = false })
+        return
+    }
     BackHandler(enabled = tab != Tab.HOME) { tab = Tab.HOME }
 
     fun open(t: Tab, f: Filter = Filter()) { vm.filter.value = f; tab = t }
@@ -117,7 +123,7 @@ fun App(vm: MainViewModel) {
     ) { padding ->
         Box(Modifier.padding(padding)) {
             when (tab) {
-                Tab.HOME -> HomeScreen(vm, ui, onReview = { reviewing = true }, onMonthly = { showMonthly = true }, onOpen = { open(Tab.TRANSACTIONS, it) })
+                Tab.HOME -> HomeScreen(vm, ui, onReview = { reviewing = true }, onMonthly = { showMonthly = true }, onBudget = { showBudget = true }, onOpen = { open(Tab.TRANSACTIONS, it) })
                 Tab.TRANSACTIONS -> TransactionsScreen(vm, ui, onEdit = { editing = Editing(txn = it) })
                 Tab.SETTINGS -> SettingsScreen(vm, ui.prefs, smsAllowed)
             }
