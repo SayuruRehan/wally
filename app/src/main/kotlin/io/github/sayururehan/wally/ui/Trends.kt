@@ -122,9 +122,8 @@ private fun ChangeRow(c: Change, onClick: () -> Unit) = Row(
     Icon(if (up) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (up) "Up" else "Down", tint = muted)
     Column(Modifier.weight(1f)) {
         Text("${c.category.label} ${if (up) "up" else "down"} ${rs(kotlin.math.abs(c.diff))}", style = MaterialTheme.typography.bodyLarge)
-        c.vendor?.let { Text("Mostly $it", color = muted) }
+        Text("From ${rs(c.before)} to ${rs(c.minor)}" + c.vendor?.let { ", mostly $it" }.orEmpty(), color = muted)
     }
-    Text("${rs(c.before)} to ${rs(c.minor)}", color = muted)
 }
 
 @Composable

@@ -208,7 +208,7 @@ adb shell am force-stop $APP
 } > out/year.sql
 adb push out/year.sql /data/local/tmp/year.sql; adb shell "sqlite3 /data/data/$APP/databases/wally.db < /data/local/tmp/year.sql"
 adb shell am start -W -n $APP/.MainActivity; sleep 3
-tap Trends; wait_for "Average Rs"; wait_for "Eating out up Rs"; wait_for "Mostly Uber Eats"; echo "ok: it says what changed and why"; shot 19-trends
+tap Trends; wait_for "Average Rs"; wait_for "Eating out up Rs"; wait_for "mostly Uber Eats"; echo "ok: it says what changed and why"; shot 19-trends
 adb shell input swipe 500 1700 500 700 400; shot 20-trends-lower
 adb shell input swipe 500 700 500 1700 300; sleep 1; tap Groceries; sleep 1; shot 21-trends-category
 
