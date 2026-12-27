@@ -16,13 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +47,7 @@ fun Welcome(vm: MainViewModel) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Spacer(Modifier.height(32.dp))
-        Text("See where your money goes", style = MaterialTheme.typography.headlineLarge)
+        Text("See where your money goes", style = MaterialTheme.typography.displaySmall)
         Text(
             "Wally reads the SMS alerts from your bank and turns them into a record of your spending, including the ones already on your phone.",
             style = MaterialTheme.typography.bodyLarge,
@@ -62,20 +57,16 @@ fun Welcome(vm: MainViewModel) {
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (refused) RestrictedHelp { openAppInfo(context) }
-        Button(onClick = { ask.launch(smsPermissions) }, Modifier.fillMaxWidth()) { Text("Allow SMS access") }
-        TextButton(onClick = vm::skipSms, Modifier.fillMaxWidth()) { Text("Add expenses by hand instead") }
+        MainButton("Allow SMS access", Modifier.fillMaxWidth()) { ask.launch(smsPermissions) }
+        LinkButton("Add expenses by hand instead", Modifier.fillMaxWidth(), onClick = vm::skipSms)
     }
 }
 
 @Composable
-fun RestrictedHelp(onOpen: () -> Unit) = Card(
-    colors = CardDefaults.cardColors(MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer),
-) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Android blocked SMS access", style = MaterialTheme.typography.titleMedium)
-        Text("Android does this for apps installed from outside the Play Store. You only need to fix it once:")
-        Text("1. Open app info\n2. Tap ⋮ at the top right, then “Allow restricted settings”\n3. Tap Permissions, then SMS, then Allow")
-        Text("If you don't see that option, go straight to step 3.")
-        OutlinedButton(onClick = onOpen) { Text("Open app info") }
-    }
+fun RestrictedHelp(onOpen: () -> Unit) = Panel {
+    Text("Android blocked SMS access", style = MaterialTheme.typography.titleMedium)
+    Text("Android does this for apps installed from outside the Play Store. You only need to fix it once:")
+    Text("1. Open app info\n2. Tap ⋮ at the top right, then “Allow restricted settings”\n3. Tap Permissions, then SMS, then Allow")
+    Note("If you don't see that option, go straight to step 3.")
+    QuietButton("Open app info", onClick = onOpen)
 }

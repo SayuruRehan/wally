@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Runs the app on an emulator with made-up bank messages. Used by CI.
 set -Eeuo pipefail
-trap 'echo "::error::Failed at line $LINENO" >&2' ERR
+trap 'echo "::error::Failed at line $LINENO" >&2; adb exec-out screencap -p > out/failure.png' ERR
 APP=io.github.sayururehan.wally
 mkdir -p out
+FAILED=0 # Goes on after a failed check, to report as many as possible in one run.
+fail() { echo "::error::$1"; FAILED=$((FAILED + 1)); }
 VERSION=$(cat version.txt)
 adb shell svc wifi disable; adb shell svc data disable # Nothing here may depend on the internet.
 
@@ -11,18 +13,23 @@ shot() { sleep 2; adb exec-out screencap -p > "out/$1.png"; }
 screen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml; }
 wait_for() {
   for _ in $(seq 20); do if screen | grep -qF "$1"; then return; fi; sleep 1; done
-  echo "::error::Never saw on screen: $1"; screen | grep -oE 'text="[^"]+"' | head -60; adb logcat -d -t 200 '*:E'; shot failure; exit 1
+  echo "::error::Never saw on screen: $1"; screen | grep -oE 'text="[^"]+"' | head -40; adb logcat -d -t 100 '*:E' | grep -A12 FATAL || true; FAILED=$((FAILED + 1)); shot "failure-$FAILED"
 }
 scroll_to() { # Scrolls down from the top until the text is on screen.
   adb shell input swipe 500 600 500 1800 150; adb shell input swipe 500 600 500 1800 150; sleep 1
   for _ in $(seq 12); do if screen | grep -qF "$1"; then sleep 1; return; fi; adb shell input swipe 500 1500 500 900 400; done
   wait_for "$1"
 }
-tap() {
-  local b; b=$(screen | tr '>' '\n' | grep -F -e "text=\"$1\"" -e "content-desc=\"$1\"" | tail -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ')
+tap() { # The exact text or description, or else part of a text. PICK=head takes the first match instead of the last.
+  local all b; all=$(screen | tr '>' '\n')
+  b=$( (grep -F -e "text=\"$1\"" -e "content-desc=\"$1\"" <<< "$all" || grep -E "text=\"[^\"]*$1" <<< "$all") | ${PICK:-tail} -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ') || true
+  if [ -z "$b" ]; then echo "::error::Nothing to tap: $1"; FAILED=$((FAILED + 1)); shot "failure-$FAILED"; return; fi
   # shellcheck disable=SC2086
   set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 1
 }
+top() { for _ in 1 2 3 4; do adb shell input swipe 500 700 500 2000 120; done; sleep 1; }
+type_in() { tap "$1"; adb shell input text "$2"; sleep 1; }
+gone() { if screen | grep -qF "$1"; then echo "::error::Still on screen: $1"; FAILED=$((FAILED + 1)); shot "failure-$FAILED"; fi; }
 sms() { # days ago, body
   local ms=$(( ($(date +%s) - $1 * 86400) * 1000 ))
 echo "INSERT INTO sms(address,date,date_sent,read,type,body) VALUES('${FROM:-COMBANK}',$ms,$ms,1,1,'$2');"
@@ -76,7 +83,10 @@ D() { TZ=Asia/Colombo date -d "$1 days ago" +%d/%m/%y; }
   TR="ComBank Digital-Transfer to Other Banks LKR 7,000.00 attempted. Please use code 00000"
   sms 4 "${TR}1 to approve. Do NOT share this number with anyone."
   sms 4 "${TR}2 to approve. Do NOT share this number with anyone."
-  # Banks that the previous release doesn't know.
+  # A credit card bill by name, and one that only shows because the card says it was paid.
+  sms 9 "ComBank Digital-Transfer to Other Banks LKR 25,000.00 attempted. Please use code 000003 to approve. Do NOT share this number with anyone."
+  sms 8 "Card **8812 credited with LKR 25,000.00"
+  for M in 20 50; do FROM=PeoplesBank sms $M "Fund transfer  Successful. LKR 15,000.00 to SAMPATH CREDIT CARD Account ****4411 on $(TZ=Asia/Colombo date -d "$M days ago" +%F) 08:59:09. Call 1961"; done
   FROM=BOC sms 4 "Online Transfer Credit Rs 7,000.00 To A/C No XXXXXXXXXX321. Balance available Rs 9,000.00 - Thank you for banking with BOC"
   FROM=BOCONLINE sms 4 "425401 is the one-time password (OTP) to your online payment LKR 88,000.00 from BOC Card 2462 at SOME SHOP"
   FROM=HNB sms 10 "HNB SMS ALERT: PURCHASE, Debit account:0111***4833,Location:LANKA FILLING STATION, LK,Amount(Approx.):520.00 LKR,Av.Bal:945.00 LKR,Date:$(TZ=Asia/Colombo date -d '10 days ago' +%d.%m.%y),Time:08:37, Hot Line:1"
@@ -90,14 +100,14 @@ SMSDB=/data/user/0/com.android.providers.telephony/databases/mmssms.db
 adb shell content query --uri content://sms/inbox --projection _id || true # Makes Android create the database.
 adb shell "sqlite3 $SMSDB < /data/local/tmp/seed.sql"
 N=$(adb shell "sqlite3 $SMSDB 'SELECT count(*) FROM sms WHERE type=1'" | tr -d '\r')
-echo "Messages in the inbox: $N"; test "$N" = 26
+echo "Messages in the inbox: $N"; test "$N" = 30
 adb shell content query --uri content://sms/inbox --projection address:date | tail -2
 
 # What the app itself has stored.
 db() { adb shell "sqlite3 /data/data/$APP/databases/wally.db \"$1\"" | tr -d '\r'; }
 expect() { # description, SQL, expected answer
   local got; got=$(db "$2")
-  if [ "$got" = "$3" ]; then echo "ok: $1"; else echo "::error::$1: expected '$3', got '$got'"; db "SELECT id,type,merchant,category,amountMinor,lkrMinor,excluded FROM txn"; exit 1; fi
+  if [ "$got" = "$3" ]; then echo "ok: $1"; else echo "::error::$1: expected '$3', got '$got'"; db "SELECT id,type,merchant,category,amountMinor,lkrMinor,excluded FROM txn"; FAILED=$((FAILED + 1)); fi
 }
 SPENT="SELECT sum(CASE type WHEN 'REFUND' THEN -lkrMinor ELSE lkrMinor END) FROM txn WHERE type IN ('PURCHASE','WITHDRAWAL','TRANSFER_OUT','REFUND') AND NOT excluded"
 
@@ -108,33 +118,45 @@ wait_for "Allow SMS access"; shot 1-welcome-old
 adb shell pm grant $APP android.permission.READ_SMS
 adb shell pm grant $APP android.permission.RECEIVE_SMS
 adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity
-wait_for "1 bank message needs a look"
+wait_for "2 bank messages need a look"
 tap Transactions; wait_for "Uber Eats"
 expect "the one-time code wasn't recorded" "SELECT count(*) FROM txn WHERE amountMinor=7700000" 0
 adb shell input swipe 500 1700 500 700 400; sleep 1
 tap "Zebra Holdings"; wait_for "Leave out of my spending"; tap "Shopping"; wait_for "Do this for every"
 tap "Save"; sleep 1
 expect "a vendor choice is saved" "SELECT category FROM vendor_rule WHERE merchantKey='zebraholdings'" SHOPPING
-BEFORE=$(db "$SPENT"); COUNT=$(db "SELECT count(*) FROM txn"); echo "Before the update: $COUNT entries, $BEFORE cents"
+SUMS="SELECT count(*)||' '||sum(amountMinor)||' '||sum(coalesce(lkrMinor,0))||' '||group_concat(DISTINCT category) FROM (SELECT * FROM txn ORDER BY category)"
+BEFORE=$(db "$SPENT"); WAS=$(db "$SUMS"); echo "Before the update: $WAS, spent $BEFORE cents"
 
 echo "== Update to $VERSION"
 adb install -r out/new.apk
 adb shell am start -W -n $APP/.MainActivity; wait_for "Spent"; sleep 3
-expect "the database was upgraded" "PRAGMA user_version" 3
-expect "nothing was lost, and 3 entries came from other banks" "SELECT count(*) FROM txn" $((COUNT + 3))
+expect "the database was upgraded" "PRAGMA user_version" 4
+expect "nothing was lost or changed" "$SUMS" "$WAS"
 expect "money moved to the user's own BOC account isn't spending" "SELECT group_concat(bank||excluded) FROM (SELECT bank,excluded FROM txn WHERE amountMinor=700000 ORDER BY bank)" "Bank of Ceylon1,Commercial Bank1"
-expect "two People's Bank messages are one transfer, with its fee and payee" "SELECT merchant||amountMinor||account FROM txn WHERE bank LIKE 'People%'" "Nimal Perera50250033"
+expect "two People's Bank messages are one transfer, with its fee and payee" "SELECT merchant||amountMinor||account FROM txn WHERE bank LIKE 'People%' AND amountMinor=502500" "Nimal Perera50250033"
 expect "HNB card payment" "SELECT merchant||amountMinor||category FROM txn WHERE bank LIKE 'Hatton%'" "Lanka Filling Station52000TRANSPORT"
 expect "no one-time code was recorded" "SELECT count(*) FROM txn WHERE amountMinor=8800000" 0
-expect "spending adds up" "$SPENT" $((BEFORE - 700000 + 502500 + 52000))
+expect "spending is the same" "$SPENT" "$BEFORE"
+expect "money received on a card isn't income" "SELECT excluded FROM txn WHERE merchantKey='cardpayment'" 1
 expect "the vendor choice survived" "SELECT category FROM txn WHERE merchantKey='zebraholdings'" SHOPPING
 expect "ATM name" "SELECT merchant FROM txn WHERE type='WITHDRAWAL'" "ATM Moratuwa"
-expect "a code sent twice is one transfer" "SELECT count(*) FROM txn WHERE merchant='Online bank transfer'" 1
+expect "a code sent twice is one transfer" "SELECT count(*) FROM txn WHERE merchant='Online bank transfer' AND amountMinor=700000" 1
 expect "the deposit is money in" "SELECT lkrMinor FROM txn WHERE type='CREDIT' AND NOT excluded" 600000
 expect "support numbers are cleaned from old names" "SELECT merchant||merchantKey FROM txn WHERE amountMinor=100000" "Some APPsomeapp"
 expect "unknown wording waits for the user" "SELECT count(*) FROM review" 2
 expect "no rupee amount without a rate" "SELECT count(*) FROM txn WHERE currency='USD' AND lkrMinor IS NULL" 3
 shot 2-home-offline
+tap "$(date +%B\ %Y)"; wait_for "Month"; shot 49-months; adb shell input keyevent BACK; sleep 1
+
+echo "== Credit card bills"
+wait_for "Is Sampath Credit Card a credit card bill?"; tap "Leave it out"; sleep 1
+expect "both bills to that card are left out" "$SPENT" $((BEFORE - 3000000))
+shot 23-undo; tap "Undo"; sleep 1
+expect "that can be undone" "$SPENT" "$BEFORE"
+wait_for "Is Sampath Credit Card a credit card bill?"; tap "Leave it out"; wait_for "Was this transfer a card bill?"; tap "Leave it out"; sleep 1
+BEFORE=$((BEFORE - 5500000)); expect "a transfer that a card received is found too" "$SPENT" $BEFORE
+gone "card bill?"
 
 echo "== Foreign payments use the rate of their own day, plus the bank's charge"
 adb shell am force-stop $APP
@@ -146,11 +168,9 @@ wait_for "Netflix costs more now"; wait_for "USD 11.99 this time, up from USD 9.
 tap "Open payment"; wait_for "Amount in USD"; adb shell input keyevent BACK; sleep 1
 tap "It's fine"; sleep 1
 if screen | grep -qF "costs more now"; then echo "::error::The alert is still there"; exit 1; fi; echo "ok: an alert can be dismissed"
-wait_for "Hear about unusual payments"; tap "Not now"
+if screen | grep -qF "more to check"; then tap "more to check"; fi; scroll_to "Hear about unusual payments"; tap "Not now"
 scroll_to "Next: Netflix"
-B=$(screen | tr '>' '\n' | grep -F 'a month"' | head -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ')
-# shellcheck disable=SC2086
-set -- $B; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+tap "Next: Netflix"
 wait_for "Add payment"; wait_for "Netflix"; shot 5-monthly
 tap "Add payment"; wait_for "Add a monthly payment"; shot 6-add-monthly
 tap "Name"; adb shell input text Gym; adb shell input keyevent TAB; adb shell input text 5000
@@ -159,6 +179,11 @@ tap "Add"; wait_for "added by you"
 expect "a payment added by hand is kept" "SELECT name||amountMinor||'-'||day FROM monthly" "Gym500000-5"
 adb shell input keyevent BACK; scroll_to "Rs 9,095 a month"
 tap Transactions; wait_for "PickMe"; wait_for "ComBank"; shot 7-transactions
+tap "Select"; tap "PickMe"; tap "Keells"; wait_for "2 selected"; shot 24-selecting; tap "Change category"; wait_for "Move 2 payments to"; shot 25-move; tap "Travel"; sleep 1
+expect "two payments moved at once" "SELECT count(*) FROM txn WHERE category='TRAVEL'" 2
+tap "Undo"; sleep 1; expect "and back" "SELECT count(*) FROM txn WHERE category='TRAVEL'" 0
+tap "All categories"; wait_for "Select all"; tap "Clear"; tap "Eating out"; PICK=head tap "Transport"; shot 26-filter; tap "Done"; wait_for "Eating out and Transport"; shot 27-filtered; gone "Keells"
+tap "Show all"; wait_for "Keells"
 adb shell input swipe 500 1500 500 900 400; sleep 1
 tap Netflix; wait_for "Amount in USD"; shot 8-edit-foreign
 adb shell input swipe 500 1500 500 500 400; wait_for "Monthly payment"
@@ -166,8 +191,7 @@ adb shell input keyevent BACK; sleep 1
 
 echo "== Income, saving goal and a limit"
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS
-tap Home; adb shell input swipe 500 700 500 1700 300; sleep 1
-for _ in 1 2; do adb shell input swipe 500 600 500 1800 150; done; sleep 2; tap "How much can you still spend?"; wait_for "Saving goal"
+tap Home; top; scroll_to "How much can you still spend?"; tap "How much can you still spend?"; wait_for "Saving goal"
 tap "Income"; wait_for "Recent deposits"; shot 11-income; tap "Rupees per month"; adb shell input text 200000; sleep 1; tap Save; sleep 1
 expect "income is saved, for earlier months too" "SELECT once||amountMinor||(month<strftime('%Y-%m','now')) FROM income" "0200000001"
 tap "Saving goal"; tap "Percent of income"; adb shell input text 20; sleep 1; tap Save; sleep 1
@@ -175,7 +199,7 @@ expect "the goal is saved" "SELECT percent FROM goal" "20.0"
 tap "Eating out"; tap "Rupees per month"; adb shell input text 2200; sleep 1; tap Save; sleep 1
 expect "the limit is saved" "SELECT amountMinor FROM category_limit WHERE category='FOOD'" 220000
 shot 12-budget; adb shell input swipe 500 1800 500 400 300; shot 13-budget-lower
-adb shell input keyevent BACK; wait_for "Left to spend"; shot 14-home-budget; scroll_to "Close to your limit"
+adb shell input keyevent BACK; sleep 1; top; wait_for "Left to spend"; shot 14-home-budget; scroll_to "Close to your limit"
 
 echo "== A message arrives while the app is closed"
 adb shell input keyevent HOME; sleep 2
@@ -203,7 +227,7 @@ adb shell am start -W -n $APP/.MainActivity; sleep 4
 expect "still two after another scan" "$LIVE" 2
 adb shell cmd statusbar collapse; adb shell input keyevent BACK; sleep 1; adb shell cmd statusbar collapse
 adb shell am start -W -n $APP/.MainActivity; sleep 2
-wait_for "Charged twice at Live Test Cafe?"; shot 18-double-charge
+top; wait_for "Charged twice at Live Test Cafe?"; shot 18-double-charge
 
 echo "== Trends"
 adb shell am force-stop $APP
@@ -219,21 +243,78 @@ adb shell am force-stop $APP
 } > out/year.sql
 adb push out/year.sql /data/local/tmp/year.sql; adb shell "sqlite3 /data/data/$APP/databases/wally.db < /data/local/tmp/year.sql"
 adb shell am start -W -n $APP/.MainActivity; sleep 3
-tap Trends; wait_for "Average Rs"; wait_for "Eating out up Rs"; wait_for "mostly Uber Eats"; echo "ok: it says what changed and why"; shot 19-trends
-adb shell input swipe 500 1700 500 700 400; shot 20-trends-lower
-for _ in 1 2 3; do adb shell input swipe 500 600 500 1800 150; done; sleep 2; tap Groceries; sleep 1; shot 21-trends-category
+tap Trends; wait_for "Average Rs"; scroll_to "Mostly Uber Eats"; echo "ok: it says what changed and why"; shot 20-trends-lower
+top; shot 19-trends
+PICK=head tap Groceries; PICK=head tap Transport; wait_for "Groceries and Transport"
+LAST=$(db "SELECT printf('%,d',(sum(lkrMinor)+50)/100) FROM txn WHERE category IN ('GROCERIES','TRANSPORT') AND NOT excluded AND strftime('%Y-%m',occurredAt/1000,'unixepoch')=strftime('%Y-%m','now','start of month','-1 month')")
+wait_for "Rs $LAST"; echo "ok: two categories add up to Rs $LAST"; shot 21-trends-two
+tap "Groceries and Transport"; tap "Select all"; tap "Transfers"; tap "Done"; wait_for "All except Transfers"; shot 28-trends-except
 
-tap Settings; scroll_to "See all supported banks"; tap "See all supported banks"; sleep 1; shot 9-banks; for _ in 1 2; do adb shell input swipe 500 600 500 1800 150; done; sleep 1
-tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 25; sleep 1; shot 16-start-day
-adb shell cat /data/data/$APP/shared_prefs/wally.xml | grep -q 'name="startDay" value="25"'; echo "ok: the month starts on the 25th"
-adb shell input keyevent BACK; sleep 1; tap Home; wait_for "Left to spend"; shot 17-home-payday
+echo "== Settings"
+tap Settings; sleep 1; shot 29-settings; scroll_to "Supported banks"; shot 30-settings-lower; tap "Supported banks"; wait_for "Bank of Ceylon"; shot 9-banks; adb shell input keyevent BACK; sleep 1; top
+tap "Your month"; wait_for "Starts on day"; tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 25; sleep 1; shot 16-start-day; tap Save; sleep 1
+adb shell cat /data/data/$APP/shared_prefs/wally.xml | grep -q 'name="startDay" value="25"' || fail "Wrong setting"; echo "ok: the month starts on the 25th"
+tap Home; top; wait_for "Left to spend"; shot 17-home-payday
 # Keep only an income from this calendar month, then start the month on the last day, which is usually still to come.
 adb shell am force-stop $APP
 db "DELETE FROM income; DELETE FROM goal; INSERT INTO income VALUES(strftime('%Y-%m','now'),0,30000000); INSERT INTO goal VALUES(strftime('%Y-%m','now'),10.0,NULL)"
 adb shell "sed -i 's/name=\"startDay\" value=\"25\"/name=\"startDay\" value=\"1\"/' /data/data/$APP/shared_prefs/wally.xml"
 adb shell am start -W -n $APP/.MainActivity; wait_for "Left to spend"
-tap Settings; wait_for "Starts on day"; tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 31; sleep 2
-adb shell input keyevent BACK; sleep 1; tap Home; wait_for "Left to spend"; echo "ok: the budget follows a new start day"
-tap Settings; adb shell input swipe 500 1700 500 400 300; wait_for "You have version $VERSION"
-adb shell cmd uimode night yes; sleep 1; tap Home; shot 10-dark; tap Trends; shot 22-trends-dark
+tap Settings; tap "Your month"; wait_for "Starts on day"; tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 31; sleep 1; tap Save; sleep 1
+tap Home; top; wait_for "Left to spend"; echo "ok: the budget follows a new start day"
+
+echo "== Own categories"
+tap Settings; top; tap "Categories"; wait_for "Add category"; tap "Add category"; type_in "Name" "Rent"; adb shell input keyevent BACK; sleep 1; tap "Icon: key"; shot 31-new-category; tap "Add"; sleep 1
+RENT=$(db "SELECT category FROM category WHERE label='Rent' AND icon='key'"); echo "$RENT" | grep -q '^own:'; echo "ok: a category was added"
+scroll_to "Travel"; tap "Travel"; wait_for "Hide"; shot 47-edit-category; tap "Hide"; tap "Save"; sleep 1
+expect "a category can be hidden" "SELECT hidden FROM category WHERE category='TRAVEL'" 1
+top; shot 32-categories; adb shell input keyevent BACK; sleep 1
+tap Home; top; tap "Add expense"; wait_for "Amount in rupees"; type_in "Amount in rupees" 45000; type_in "Vendor" Landlord; adb shell input keyevent BACK; sleep 1; tap "Rent"; gone "Travel"; shot 33-add; tap "Save"; sleep 1
+expect "and used" "SELECT amountMinor FROM txn WHERE category='$RENT'" 4500000
+
+echo "== Backup"
+prefs() { adb shell cat /data/data/$APP/shared_prefs/wally.xml; }
+STATE="SELECT (SELECT count(*)||' '||sum(amountMinor)||' '||sum(coalesce(lkrMinor,0))||' '||sum(excluded)||' '||sum(occurredAt) FROM txn)||' '||(SELECT count(*)||min(label) FROM category)||' '||(SELECT count(*) FROM leave_out)||' '||(SELECT count(*) FROM vendor_rule)||' '||(SELECT count(*) FROM seen_sms)||' '||(SELECT sum(amountMinor) FROM category_limit)||' '||(SELECT group_concat(name) FROM monthly)||' '||(SELECT count(*) FROM review)||' '||(SELECT percent FROM goal)||' '||(SELECT sum(amountMinor) FROM income)"
+FULL=$(db "$STATE"); echo "Now: $FULL"
+tap Settings; scroll_to "Backup"; tap "Backup"; wait_for "Save a backup"; shot 34-backup; tap "Save a backup"; wait_for "Set a backup password"
+type_in "Password" "test-pass-1"; adb shell input keyevent TAB; type_in "Same password again" "test-pass-1"; adb shell input keyevent BACK; sleep 1; shot 35-password; tap "Continue"
+picker() { for _ in $(seq 15); do for L in "$@"; do if screen | grep -qiE "text=\"$L\"[^>]*enabled=\"true\""; then tap "$(screen | grep -oiE "text=\"$L\"" | head -1 | cut -d'"' -f2)"; return; fi; done; sleep 1; done; fail "The file picker never offered: $*"; shot "failure-$FAILED"; screen | grep -oE 'text="[^"]+"' | head -40; }
+picker SAVE; wait_for "Backup saved"
+FILE=$(adb shell "find /sdcard/ -name 'wally-backup-*.wally' 2>/dev/null" | tr -d '\r' | head -1); echo "Saved as $FILE"; adb pull "$FILE" out/backup.wally
+test "$(head -c 8 out/backup.wally)" = WALLYBK1; if grep -qaiE 'keells|merchant' out/backup.wally; then echo "::error::The backup is readable"; exit 1; fi; echo "ok: the file is encrypted"
+db "DELETE FROM txn; DELETE FROM category; DELETE FROM leave_out; DELETE FROM vendor_rule; DELETE FROM seen_sms; DELETE FROM category_limit; DELETE FROM monthly; DELETE FROM review; DELETE FROM goal; DELETE FROM income"
+adb shell am force-stop $APP; adb shell pm revoke $APP android.permission.READ_SMS || true # So the inbox can't fill the gaps.
+adb shell am start -W -n $APP/.MainActivity; sleep 2; shot 46-welcome; if screen | grep -qF "by hand instead"; then tap "by hand instead"; fi
+tap Settings; scroll_to "Backup"; tap "Backup"; wait_for "Restore a backup"; tap "Restore a backup"; sleep 4; shot 36-picker; tap "wally-backup-"; wait_for "Restore this backup?"
+type_in "Backup password" "wrong-pass"; adb shell input keyevent BACK; sleep 1; tap "Restore"; wait_for "open it. Check the password"; shot 37-wrong-password
+expect "a wrong password changes nothing" "SELECT count(*) FROM txn" 0
+tap "Backup password"; adb shell input keyevent MOVE_END; for _ in $(seq 12); do adb shell input keyevent DEL; done; adb shell input text "test-pass-1"; adb shell input keyevent BACK; sleep 1; tap "Restore"; wait_for "Restored"; shot 38-restored
+expect "everything came back" "$STATE" "$FULL"
+adb shell pm grant $APP android.permission.READ_SMS; adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity; sleep 6
+expect "reading the inbox again adds nothing twice" "$STATE" "$FULL"
+
+echo "== Weekly backup"
+adb shell mkdir -p /sdcard/Documents; adb shell "for D in 01 02 03 04 05; do echo old > /sdcard/Documents/wally-weekly-2026-01-\$D.wally; done; echo mine > /sdcard/Documents/my-notes.txt"
+tap Settings; scroll_to "Backup"; tap "Backup"; wait_for "Back up every week"; tap "Back up every week"; picker "USE THIS FOLDER"; picker ALLOW; sleep 4; shot 39-weekly
+adb shell ls /sdcard/Documents | tr -d '\r' | tee out/weekly.txt
+grep -q "wally-weekly-$(adb shell date +%F | tr -d '\r').wally" out/weekly.txt; test "$(grep -c wally-weekly out/weekly.txt)" = 4; grep -q my-notes out/weekly.txt; echo "ok: saved, the oldest removed, other files left alone"
+week_later() { adb shell am force-stop $APP; adb shell "sed -i 's/name=\"backupWeeklyAt\" value=\"[0-9]*\"/name=\"backupWeeklyAt\" value=\"1000\"/' /data/data/$APP/shared_prefs/wally.xml"; }
+week_later; adb shell "mv /sdcard/Documents /sdcard/Moved"; adb shell am start -W -n $APP/.MainActivity; wait_for "weekly backup didn"; echo "ok: it says when the folder is gone"; shot 40-weekly-failed
+adb shell "rm -rf /sdcard/Documents; mv /sdcard/Moved /sdcard/Documents; rm /sdcard/Documents/wally-weekly-*"; week_later; adb shell am start -W -n $APP/.MainActivity; sleep 5
+adb shell ls /sdcard/Documents | grep -q wally-weekly; prefs | grep -q 'name="backupFailed" value="false"' || fail "Wrong setting"; echo "ok: and recovers by itself"
+
+echo "== Theme"
+tap Settings; top; scroll_to "Theme"; tap "Theme"; tap "Dark"; tap "Done"; sleep 1; prefs | grep -q '"theme">DARK'; shot 41-settings-dark; tap Home; top; shot 10-dark; tap Transactions; shot 42-transactions-dark; tap Trends; shot 22-trends-dark
+adb shell cmd uimode night yes; tap Settings; scroll_to "Theme"; tap "Theme"; tap "Light"; tap "Done"; tap Home; top; shot 43-light-on-dark-phone; adb shell cmd uimode night no
+
+echo "== Lock"
+adb shell locksettings set-pin 1234; tap Settings; scroll_to "Lock Wally"; tap "Lock Wally"; sleep 3; shot 44-turn-on-lock; adb shell input text 1234; adb shell input keyevent ENTER; sleep 3
+top; shot 48-settings-locked; prefs | grep -q 'name="lock" value="true"' || fail "Wrong setting"; echo "ok: the lock is on"
+adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity; sleep 4; adb shell input keyevent BACK; sleep 2 # Closes the keyboard.
+if ! screen | grep -qF "Wally is locked"; then adb shell input keyevent BACK; sleep 2; fi
+wait_for "Wally is locked"; gone "Settings"; gone "Rs "; shot 45-locked
+tap "Unlock"; sleep 3; adb shell input text 9999; adb shell input keyevent ENTER; sleep 3; gone "Transactions"; adb shell input text 1234; adb shell input keyevent ENTER; sleep 3; wait_for "Transactions"; echo "ok: only the right PIN opens it"
+adb shell input keyevent HOME; sleep 2; adb shell am start -W -n $APP/.MainActivity; sleep 2; wait_for "Transactions"; echo "ok: a short trip doesn't lock it"
+adb shell locksettings clear --old 1234; adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity; sleep 3; wait_for "Transactions"; echo "ok: without a screen lock nobody is shut out"
+if [ $FAILED -gt 0 ]; then echo "::error::$FAILED checks failed"; exit 1; fi
 echo "All emulator checks passed" | tee out/result.txt

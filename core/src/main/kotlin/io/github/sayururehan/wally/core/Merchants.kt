@@ -1,26 +1,5 @@
 package io.github.sayururehan.wally.core
 
-enum class Category(val label: String) {
-    FOOD("Eating out"),
-    GROCERIES("Groceries"),
-    TRANSPORT("Transport"),
-    SHOPPING("Shopping"),
-    BILLS("Bills"),
-    ENTERTAINMENT("Entertainment"),
-    SOFTWARE("Apps & software"),
-    HEALTH("Health"),
-    TRAVEL("Travel"),
-    EDUCATION("Education"),
-    CASH("Cash"),
-    TRANSFERS("Transfers"),
-    INCOME("Money in"),
-    OTHER("Other");
-
-    companion object {
-        fun of(name: String?): Category = entries.firstOrNull { it.name == name } ?: OTHER
-    }
-}
-
 data class Merchant(val name: String, val category: Category) {
     /** Groups the same vendor across differently worded messages. */
     val key: String get() = keyOf(name)
@@ -38,6 +17,8 @@ object Merchants {
     const val BILL_PAYMENT = "Bill payment"
     const val BANK_CHARGES = "Bank charges"
     const val CHEQUE = "Cheque"
+    /** Money that arrived on a credit card. */
+    const val CARD_PAYMENT = "Card payment"
 
     private val catchAll = setOf(ONLINE_TRANSFER, CARD_PURCHASE, BILL_PAYMENT, CHEQUE, "JustPay", "Account debit").map(Merchant::keyOf).toSet()
 

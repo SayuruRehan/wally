@@ -23,7 +23,9 @@
 - Monthly payments are worked out from history on the fly. Only the user's own additions and removals are stored.
 - Changing a vendor's category applies to its past and future transactions.
 - Only the transaction is saved, not the SMS text. The exception is messages waiting in Review.
-- Android cloud backup is off. Backup is a JSON file the user saves themselves.
+- Android cloud backup is off. Backup is one file of everything, encrypted with a key made from the user's password (see `SealedFile`). Only that key is stored, so weekly backups can run without asking. Plain JSON is still possible and old plain backups still open.
+- Weekly backups run when the app opens or a bank SMS arrives, if the last one is a week old. Without either there is nothing new to save, so no timer or boot permission is needed. The newest 4 stay, and nothing else in the folder is touched. A failure is shown on Home and tried again.
+- Restoring replaces everything, after reading the whole file, and can be undone right away.
 - `Http.kt` is the only networking code, limited to GitHub and jsDelivr. The rate request carries only a date. The updater checks at most daily, when the app is opened, and can be turned off.
 - Android accepts an update only if it is signed with the same key as the installed app.
 - The user's month starts on a day they set (1 to 31, or the last day of shorter months) and is stored under the calendar month it starts in. All totals, comparisons, limits and budgets follow it.
@@ -36,3 +38,8 @@
 - One payment can bring several messages. `Matching` joins a debit without a payee to the confirmation that names it, allowing up to Rs 100 of fee between them.
 - Money that leaves one of the user's accounts and arrives in another within 15 minutes, with up to Rs 100 less, is excluded on both sides.
 - When an update adds a bank, the whole inbox is read once for that bank's senders only.
+- A payment stores its category's id, never the name. Built-in ids are fixed. The `category` table holds only what the user changed or added. Cash, Transfers, Money in and Other can be renamed but not hidden, because Wally fills them itself. New payments for a hidden category go to Other.
+- A selection of categories is a set, and an empty set means all.
+- A payment may be a credit card bill if its payee's name says so, or if a card received the same amount within 4 days. The user is asked once per payee, or once per payment if the bank doesn't name the payee. Money received on a card is never income.
+- The lock uses Android's own check and covers the app when it starts and after a minute away. It hides the screen, not the database. If the phone has no screen lock any more, Wally opens and the setting turns itself off.
+- The look and the rules for interaction are in `docs/design-system.md`.

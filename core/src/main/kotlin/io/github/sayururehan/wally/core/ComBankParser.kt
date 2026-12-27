@@ -119,7 +119,7 @@ object ComBankParser : TextBank("Commercial Bank", "ComBank", Support.TESTED, li
         }
         reversalOf.find(text)?.let { return it.txn(TxnType.REFUND, it.opt("who") ?: "Refund") }
         cancelled.find(text)?.let { return it.txn(TxnType.REFUND, it.opt("who")!!) }
-        cardPaid.find(text)?.let { return it.txn(TxnType.CREDIT, "Card payment") }
+        cardPaid.find(text)?.let { return it.txn(TxnType.CREDIT, Merchants.CARD_PAYMENT) }
         crmDeposit.find(text)?.let { return it.txn(TxnType.CREDIT, "Cash deposit") }
         return null
     }

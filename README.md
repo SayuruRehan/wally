@@ -4,20 +4,23 @@ A private expense tracker for Android, made for Sri Lanka. Wally reads the SMS a
 
 - **Automatic.** Card payments appear as soon as the bank's SMS arrives. Past messages are imported the first time you open it.
 - **Private.** No account, no server, no analytics. Wally goes online only for new versions and exchange rates, and you can turn both off.
-- **Learns your vendors.** Change a vendor's category once and it applies to all their payments.
+- **Learns your vendors.** Change a vendor's category once and it applies to all their payments. Add your own categories, such as Rent or Pets.
 - **Shows what's left to spend.** Add your income and a saving goal, set limits per category, and start your month on payday.
-- **Shows trends.** See 12 months at a glance, and which vendor is behind a change.
+- **Shows trends.** See 12 months at a glance, for any mix of categories, and which vendor is behind a change.
 - **Points out odd payments.** Possible double charges, price rises and unusually large payments.
+- **Doesn't count card bills twice.** Wally spots credit card bills and asks once whether to leave them out.
 - **Finds monthly payments.** Subscriptions and regular bills are listed for you, and you can add your own.
 - **Converts foreign payments.** Estimated in rupees at the rate on the day you paid.
+- **Locks and backs up.** Open it with your fingerprint. Backups are encrypted with your password, and can run every week.
 - **Updates itself.** New releases install over the old version and keep your data.
 
 <p>
   <img src="docs/screenshots/home.jpg" width="240" alt="Home screen with what's left to spend, a category limit and monthly payments">
   <img src="docs/screenshots/transactions.jpg" width="240" alt="List of transactions grouped by day">
-  <img src="docs/screenshots/trends.jpg" width="240" alt="Trends screen with 12 months of spending and what changed">
-  <img src="docs/screenshots/budget.jpg" width="240" alt="Budget screen with income, saving goal and limits">
+  <img src="docs/screenshots/trends.jpg" width="240" alt="Trends screen with 12 months of spending for two chosen categories">
+  <img src="docs/screenshots/budget.jpg" width="240" alt="Budget screen with income, saving goal and limits per category">
   <img src="docs/screenshots/monthly.jpg" width="240" alt="Monthly payments, with the next date for each">
+  <img src="docs/screenshots/dark.jpg" width="240" alt="Home screen in the dark theme">
 </p>
 
 ## Banks
@@ -41,7 +44,9 @@ Needs Android 8.0 or newer.
 ## Privacy
 
 - Transactions are kept in the app's private storage. The text of an SMS isn't saved, except for messages Wally couldn't read, until you deal with them.
-- Android's cloud backup is off for Wally. To move phones, use **Settings > Save backup**. The file isn't encrypted.
+- Android's cloud backup is off for Wally. To move phones, use **Settings > Backup**. The file is locked with your password (AES-256), unless you choose to save it without one. The password isn't stored, so nobody can reset it. The file's layout is described in [`SealedFile.kt`](core/src/main/kotlin/io/github/sayururehan/wally/core/SealedFile.kt), so you can open it without Wally too.
+- Weekly backups go to the folder you pick and nowhere else. They are saved when you open Wally or a bank message arrives.
+- With the lock on, Wally shows nothing until Android has checked your fingerprint, face or PIN. The data itself is protected by your phone's own encryption.
 - All networking goes through [`Http.kt`](app/src/main/kotlin/io/github/sayururehan/wally/net/Http.kt), which allows two services. The build fails if networking code appears anywhere else.
   - **GitHub**, to look for new versions.
   - **jsDelivr**, for a public table of exchange rates. The request holds the date of a foreign payment and nothing else: no amount, currency or vendor. Turn it off in **Settings > Foreign payments**.
@@ -55,6 +60,8 @@ A ComBank transfer is recorded from its approval code, and gets its payee's name
 Foreign payments are estimates: that day's market rate from [exchange-api](https://github.com/fawazahmed0/exchange-api), plus a percentage for your bank's charge, 3.5% unless you change it. To correct one, type in the amount from your statement.
 
 Buy-now-pay-later payments show the provider, such as Mintpay, if that's the name in the bank's SMS.
+
+A credit card bill repeats purchases that Wally has already counted from the card's own messages. If a payment looks like a card bill, Wally asks whether to leave it out and remembers your answer for that payee.
 
 ## Build it
 
@@ -84,6 +91,8 @@ GitHub builds, signs and publishes the APK. Installed apps offer it within a day
 ## Thanks
 
 The message formats of banks other than ComBank, and some of ComBank's, were learned from [Salli](https://github.com/leadsgen-tech/salli) (Apache 2.0), another open-source expense tracker for Sri Lanka.
+
+The design follows [these rules](docs/design-system.md), adapted from [Taste Skill](https://github.com/leonxlnx/taste-skill) (MIT). Icons are from [Lucide](https://lucide.dev) (ISC) and the font is [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk) (OFL). Their licences are in the app under **Settings**.
 
 ## Licence
 

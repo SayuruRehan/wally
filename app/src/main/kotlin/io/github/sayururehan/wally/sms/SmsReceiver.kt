@@ -29,6 +29,7 @@ class SmsReceiver : BroadcastReceiver() {
                 }
                 wally.limitAlerts.check(notify = true)
                 wally.paymentAlerts.check(notify = true)
+                wally.backupFiles.saveWeekly()
             } finally {
                 pending.finish()
             }

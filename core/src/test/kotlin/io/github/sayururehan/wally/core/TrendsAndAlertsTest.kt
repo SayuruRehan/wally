@@ -35,7 +35,8 @@ class TrendsAndAlertsTest {
         val m = months(year)
         assertEquals(listOf("2026-08", "2026-09", "2026-10", "2026-11", "2026-12"), m.map { it.period.month.toString() })
         assertEquals(listOf(false, true, true, true, false), m.map { it.complete })
-        assertEquals((5000L + 5000 + 13000) * 100 / 3, Trends.average(m, null)); assertEquals(200000L / 3, Trends.average(m, Category.SHOPPING))
+        assertEquals((5000L + 5000 + 13000) * 100 / 3, Trends.average(m)); assertEquals(200000L / 3, Trends.average(m, setOf(Category.SHOPPING)))
+        assertEquals(Trends.average(m), Trends.average(m, setOf(Category.SHOPPING, Category.FOOD)))
     }
     @Test fun monthsWithoutSpendingStillCount() {
         val m = months(listOf(T("2026-09-01", "Cafe", 100), T("2026-11-01", "Cafe", 300)))
@@ -83,6 +84,11 @@ class TrendsAndAlertsTest {
         val a = alerts(*usual, T("2026-12-20", "Market", 9000, Category.GROCERIES)).single()
         assertEquals("Unusually large payment at Market", a.title); assertTrue(a.detail.contains("around Rs 2,000 there"))
         assertEquals(0, alerts(*usual, T("2026-12-20", "Market", 5000, Category.GROCERIES)).size)
+    }
+    @Test fun noAlertsAboutWhatTheUserTypedIn() {
+        fun typed(t: Spend) = object : Recorded, Spend by t { override val bank: String? = null; override val account: String? = null }
+        val twice = listOf(T("2026-12-20T10:00", "Cafe", 500), T("2026-12-20T10:03", "Cafe", 500))
+        assertEquals(1, alerts(*twice.toTypedArray()).size); assertEquals(0, alerts(*twice.map { typed(it) }.toTypedArray()).size)
     }
     @Test fun largestInThreeMonths() {
         val usual = (1..20).map { T("2026-11-%02d".format(it), "Shop $it", 3000, Category.SHOPPING) }.toTypedArray()

@@ -12,7 +12,8 @@ data class TrendMonth(
     val complete: Boolean,
 ) {
     val total: Long = byCategory.values.sum()
-    fun spent(c: Category?): Long = if (c == null) total else byCategory[c] ?: 0
+    /** Spending in the [chosen] categories, or in all of them if none are chosen. */
+    fun spent(chosen: Set<Category> = emptySet()): Long = if (chosen.isEmpty()) total else chosen.sumOf { byCategory[it] ?: 0 }
 }
 
 /** How a category moved against the average of the months before. */
@@ -45,8 +46,8 @@ object Trends {
     }
 
     /** Average of the complete months. Null with fewer than two, as that isn't an average yet. */
-    fun average(months: List<TrendMonth>, c: Category?): Long? =
-        months.filter { it.complete }.takeIf { it.size >= 2 }?.let { l -> l.sumOf { it.spent(c) } / l.size }
+    fun average(months: List<TrendMonth>, chosen: Set<Category> = emptySet()): Long? =
+        months.filter { it.complete }.takeIf { it.size >= 2 }?.let { l -> l.sumOf { it.spent(chosen) } / l.size }
 
     /** [month] against the average of up to three complete months before it. Null if either side is missing. */
     fun compare(txns: List<Spend>, months: List<TrendMonth>, month: TrendMonth, zone: ZoneId, countCash: Boolean): Comparison? {
@@ -56,8 +57,8 @@ object Trends {
         val vendors = byVendor(txns, month.period, zone, countCash)
         val vendorsBefore = before.map { byVendor(txns, it.period, zone, countCash) }
         val changes = (before.flatMap { it.byCategory.keys } + month.byCategory.keys).toSet().map { c ->
-            val now = month.spent(c)
-            val was = before.sumOf { it.spent(c) } / before.size
+            val now = month.spent(setOf(c))
+            val was = before.sumOf { it.spent(setOf(c)) } / before.size
             val diff = now - was
             val vendor = (vendors.keys + vendorsBefore.flatMap { it.keys }).filter { it.first == c }.toSet()
                 .map { k -> k.second to (vendors[k] ?: 0) - vendorsBefore.sumOf { it[k] ?: 0 } / before.size }

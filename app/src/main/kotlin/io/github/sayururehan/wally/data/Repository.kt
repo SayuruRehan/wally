@@ -10,6 +10,9 @@ import io.github.sayururehan.wally.core.Alerts
 import io.github.sayururehan.wally.core.BankParser
 import io.github.sayururehan.wally.core.Banks
 import io.github.sayururehan.wally.core.Budgets
+import io.github.sayururehan.wally.core.CardBill
+import io.github.sayururehan.wally.core.CardBills
+import io.github.sayururehan.wally.core.Categories
 import io.github.sayururehan.wally.core.Category
 import io.github.sayururehan.wally.core.LimitUse
 import io.github.sayururehan.wally.core.Limits
@@ -44,6 +47,8 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     val incomes = dao.incomes()
     val goals = dao.goals()
     val limits = dao.limits()
+    val categories = dao.categories()
+    val leaveOuts = dao.leaveOuts()
 
     fun canReadSms() = listOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
         .all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -125,10 +130,14 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     private suspend fun toTxn(p: ParsedTxn, bank: String, sentAt: Long): Txn {
         val guess = Merchants.identify(p.rawMerchant, p.type)
         val rule = dao.rule(guess.key)
+        val paid = p.type == TxnType.PURCHASE || p.type == TxnType.TRANSFER_OUT
+        val leaveOut = p.ownTransfer || (paid && dao.leaveOut(guess.key) == true) || (p.type == TxnType.CREDIT && guess.key == CardBills.RECEIVED_KEY)
+        // A category the user has hidden is one they don't want to see filled.
+        val category = rule?.category ?: guess.category.takeIf { c -> dao.allCategories().none { it.category == c && it.hidden } } ?: Category.OTHER
         return Txn(
             type = p.type, amountMinor = p.amountMinor, currency = p.currency, lkrMinor = p.lkrMinor,
-            merchant = rule?.name ?: guess.name, merchantKey = guess.key, category = rule?.category ?: guess.category,
-            occurredAt = p.occurredAt ?: sentAt, account = p.account, bank = bank, excluded = p.ownTransfer,
+            merchant = rule?.name ?: guess.name, merchantKey = guess.key, category = category,
+            occurredAt = p.occurredAt ?: sentAt, account = p.account, bank = bank, excluded = leaveOut,
         )
     }
 
@@ -208,6 +217,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
                     val key = Merchants.identify(short, TxnType.PURCHASE).key
                     dao.deleteRule(r.merchantKey); dao.upsert(r.copy(merchantKey = key)); dao.rekey(r.merchantKey, key)
                 }
+                if (settings.cleanedBy < 600) dao.leaveOutReceived(CardBills.RECEIVED_KEY)
                 val ruled = dao.allRules().map { it.merchantKey }.toSet()
                 dao.allTxns().filter { it.bank != null && it.merchantKey !in ruled }.forEach { t ->
                     val m = Merchants.refresh(t.merchant, t.type)
@@ -247,6 +257,8 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     suspend fun clearEstimates() = dao.clearEstimates()
 
     suspend fun saveMonthly(m: MonthlyEntry) = dao.upsert(m)
+    suspend fun monthlyEntry(key: String) = dao.allMonthly().firstOrNull { it.merchantKey == key }
+    suspend fun putBackMonthly(key: String, m: MonthlyEntry?) = if (m == null) dao.deleteMonthly(key) else dao.upsert(m)
 
     suspend fun saveIncome(i: Income) = db.withTransaction {
         if (!i.once) dao.deleteOnce(i.month) // The new amount applies to this month too.
@@ -290,24 +302,53 @@ class Repository(private val context: Context, private val db: WallyDb, private 
 
     /**
      * Saves an edited or new entry. Changing the vendor name or category of a bank entry applies to
-     * every entry from that vendor when [forVendor] is set.
+     * every entry from that vendor when [forVendor] is set. So does leaving it out of the spending, if that changed.
      */
     suspend fun save(t: Txn, forVendor: Boolean, resolves: Review? = null) = writing.withLock {
         db.withTransaction {
+            val before = if (t.id == 0L) null else dao.txn(t.id)
             if (t.id == 0L) dao.insert(t) else dao.update(t)
             if (forVendor) {
                 dao.upsert(VendorRule(t.merchantKey, t.merchant, t.category))
                 dao.applyRule(t.merchantKey, t.merchant, t.category)
+                if (before != null && before.excluded != t.excluded) {
+                    dao.upsertLeaveOuts(listOf(LeaveOut(t.merchantKey, t.excluded)))
+                    dao.setVendorExcluded(t.merchantKey, t.excluded)
+                }
             }
             resolves?.let { dao.deleteReview(it.id) }
         }
     }
 
-    suspend fun delete(t: Txn) = dao.deleteTxn(t.id)
-    suspend fun dismiss(r: Review) = dao.deleteReview(r.id)
+    // SQLite takes a limited number of values at once.
+    suspend fun setCategory(t: List<Txn>, c: Category) = db.withTransaction { t.chunked(500) { l -> l.map { it.id } }.forEach { dao.setCategory(it, c) } }
+    suspend fun setExcluded(t: List<Txn>, excluded: Boolean) = db.withTransaction { t.chunked(500) { l -> l.map { it.id } }.forEach { dao.setExcluded(it, excluded) } }
+    suspend fun delete(t: List<Txn>) = db.withTransaction { t.chunked(500) { l -> l.map { it.id } }.forEach { dao.deleteTxns(it) } }
+    /** Undoes any change to these entries, including deleting them. */
+    suspend fun putBack(t: List<Txn>) = dao.upsertTxns(t)
+
+    suspend fun dismiss(r: List<Review>) = db.withTransaction { r.forEach { dao.deleteReview(it.id) } }
+    suspend fun putBackReviews(r: List<Review>) = dao.insertReviews(r)
+
+    /** Remembers the answer for this payee's future bills too. */
+    suspend fun answer(b: CardBill<Txn>, leaveOut: Boolean) = db.withTransaction {
+        dao.upsertLeaveOuts(b.answerKeys.map { LeaveOut(it, leaveOut) })
+        if (leaveOut) setExcluded(b.payments, true)
+    }
+    suspend fun forgetAnswer(b: CardBill<Txn>) = db.withTransaction { dao.deleteLeaveOuts(b.answerKeys); dao.upsertTxns(b.payments) }
+
+    suspend fun saveCategory(c: CategoryRow) = dao.upsert(c)
+    /** Removes one of the user's own categories. Its payments and vendors move to Other. */
+    suspend fun deleteCategory(c: Category) = writing.withLock {
+        db.withTransaction {
+            dao.moveTxns(c, Category.OTHER); dao.moveRules(c, Category.OTHER); dao.moveMonthly(c, Category.OTHER)
+            dao.deleteLimit(c); dao.deleteCategory(c)
+        }
+    }
+    suspend fun categoryNames() = Categories(dao.allCategories())
 
     suspend fun export(): String = Backup.write(db.withTransaction {
-        Backup.Data(dao.allTxns(), dao.allRules(), dao.allReviews(), dao.allSeen(), dao.allMonthly(), dao.allIncomes(), dao.allGoals(), dao.allLimits(), settings.prefs.value.startDay)
+        Backup.Data(dao.allTxns(), dao.allRules(), dao.allReviews(), dao.allSeen(), dao.allMonthly(), dao.allIncomes(), dao.allGoals(), dao.allLimits(), dao.allCategories(), dao.allLeaveOuts(), settings.prefs.value.startDay)
     })
 
     /** Replaces everything. The file is read completely first, so a bad file changes nothing. */
@@ -316,9 +357,10 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         writing.withLock {
             db.withTransaction {
                 dao.clearTxns(); dao.clearRules(); dao.clearReviews(); dao.clearSeen(); dao.clearMonthly()
-                dao.clearIncomes(); dao.clearGoals(); dao.clearLimits()
+                dao.clearIncomes(); dao.clearGoals(); dao.clearLimits(); dao.clearCategories(); dao.clearLeaveOuts()
                 dao.insertAll(data.txns); dao.upsertRules(data.rules); dao.insertReviews(data.reviews); dao.insertSeen(data.seen); dao.upsertMonthly(data.monthly)
                 dao.upsertIncomes(data.incomes); dao.upsertGoals(data.goals); dao.upsertLimits(data.limits)
+                dao.upsertCategories(data.categories); dao.upsertLeaveOuts(data.leaveOuts)
             }
         }
         data.startDay?.let { settings.save(settings.prefs.value.copy(startDay = it)) }

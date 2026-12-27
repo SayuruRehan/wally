@@ -16,7 +16,8 @@ object Alerts {
     /** Alerts about the last two weeks, newest first, and at most one per payment. */
     fun find(txns: List<Spend>, monthly: List<MonthlyPayment>, now: Long): List<Alert> {
         val bought = txns.filter { it.type == TxnType.PURCHASE && !it.excluded }.sortedBy { it.occurredAt }
-        val recent = bought.filter { it.occurredAt > now - RECENT }
+        // What the user typed in themselves is no news to them.
+        val recent = bought.filter { it.occurredAt > now - RECENT && (it !is Recorded || it.bank != null) }
         val found = recent.mapNotNull { doubleCharge(it, bought, txns) } +
             monthly.mapNotNull { m -> recent.lastOrNull { it.merchantKey == m.merchantKey }?.let { priceRise(it, m) } } +
             recent.mapNotNull { large(it, bought) }

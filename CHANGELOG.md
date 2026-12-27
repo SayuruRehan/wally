@@ -2,6 +2,18 @@
 
 The top section is shown in the app when it offers the update.
 
+## 0.6.0
+
+- A new look, easier to read and use, with a light or dark theme you can choose in Settings.
+- Choose several categories at once in Trends and Transactions, or all except a few. You can also filter by month and bank.
+- Your own categories, such as Rent or Pets. Rename or hide the others.
+- Backups are locked with a password, and can save themselves every week to a folder you choose.
+- Lock Wally with your fingerprint, face or phone PIN.
+- Credit card bills: Wally asks once whether to leave a bill out, so card purchases aren't counted twice.
+- Select several payments to move, leave out or delete them together. Most changes can be undone.
+- Fixed: short messages such as "Backup saved" disappeared before you could read them.
+- Money received on a credit card no longer counts as money in.
+
 ## 0.5.0
 
 - More banks: Bank of Ceylon, People's Bank, HNB, Seylan and Amana. Sampath, DFCC, NDB, Nations Trust and Pan Asia should work too, but need testing. Old messages are imported when you open the app.

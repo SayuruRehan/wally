@@ -13,9 +13,12 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
 import androidx.room.Update
 import androidx.room.Upsert
 import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.CategoryChoice
 import io.github.sayururehan.wally.core.GoalEntry
 import io.github.sayururehan.wally.core.IncomeEntry
 import io.github.sayururehan.wally.core.MonthlyChoice
@@ -86,14 +89,41 @@ data class Goal(@PrimaryKey override val month: String, override val percent: Do
 @Entity(tableName = "category_limit")
 data class CategoryLimit(@PrimaryKey val category: Category, val amountMinor: Long)
 
+/** A built-in category the user has renamed or hidden, or one of their own. */
+@Entity(tableName = "category")
+data class CategoryRow(
+    @PrimaryKey override val category: Category, override val label: String, override val icon: String, override val hidden: Boolean,
+) : CategoryChoice
+
+/**
+ * The user's answer to whether payments to a vendor stay out of their spending. [key] is the vendor's key,
+ * or a single payment (see CardBill.answerKeys).
+ */
+@Entity(tableName = "leave_out")
+data class LeaveOut(@PrimaryKey val key: String, val leaveOut: Boolean)
+
+/** A category is stored as its id. */
+class Converters {
+    @TypeConverter fun toId(c: Category): String = c.id
+    @TypeConverter fun toCategory(id: String): Category = Category(id)
+}
+
 @Dao
 interface WallyDao {
     @Query("SELECT * FROM txn ORDER BY occurredAt DESC, id DESC") fun txns(): Flow<List<Txn>>
     @Query("SELECT * FROM txn") suspend fun allTxns(): List<Txn>
+    @Query("SELECT * FROM txn WHERE id = :id") suspend fun txn(id: Long): Txn?
     @Insert suspend fun insert(t: Txn): Long
     @Insert suspend fun insertAll(t: List<Txn>)
     @Update suspend fun update(t: Txn)
-    @Query("DELETE FROM txn WHERE id = :id") suspend fun deleteTxn(id: Long)
+    @Upsert suspend fun upsertTxns(t: List<Txn>)
+    @Query("DELETE FROM txn WHERE id IN (:ids)") suspend fun deleteTxns(ids: List<Long>)
+    @Query("UPDATE txn SET category = :category WHERE id IN (:ids)") suspend fun setCategory(ids: List<Long>, category: Category)
+    @Query("UPDATE txn SET excluded = :excluded WHERE id IN (:ids)") suspend fun setExcluded(ids: List<Long>, excluded: Boolean)
+    @Query("UPDATE txn SET excluded = :excluded WHERE merchantKey = :key AND type IN ('PURCHASE', 'TRANSFER_OUT', 'REFUND')")
+    suspend fun setVendorExcluded(key: String, excluded: Boolean)
+    /** Before 0.6, money received on a credit card counted as income. */
+    @Query("UPDATE txn SET excluded = 1 WHERE type = 'CREDIT' AND merchantKey = :key") suspend fun leaveOutReceived(key: String)
     @Query("UPDATE txn SET merchant = :name, category = :category WHERE merchantKey = :key")
     suspend fun applyRule(key: String, name: String, category: Category)
 
@@ -125,6 +155,23 @@ interface WallyDao {
     @Upsert suspend fun upsertLimits(l: List<CategoryLimit>)
     @Query("DELETE FROM category_limit WHERE category = :c") suspend fun deleteLimit(c: Category)
     @Query("DELETE FROM category_limit") suspend fun clearLimits()
+
+    @Query("SELECT * FROM category") fun categories(): Flow<List<CategoryRow>>
+    @Query("SELECT * FROM category") suspend fun allCategories(): List<CategoryRow>
+    @Upsert suspend fun upsert(c: CategoryRow)
+    @Upsert suspend fun upsertCategories(c: List<CategoryRow>)
+    @Query("DELETE FROM category WHERE category = :c") suspend fun deleteCategory(c: Category)
+    @Query("DELETE FROM category") suspend fun clearCategories()
+    @Query("UPDATE txn SET category = :to WHERE category = :from") suspend fun moveTxns(from: Category, to: Category)
+    @Query("UPDATE vendor_rule SET category = :to WHERE category = :from") suspend fun moveRules(from: Category, to: Category)
+    @Query("UPDATE monthly SET category = :to WHERE category = :from") suspend fun moveMonthly(from: Category, to: Category)
+
+    @Query("SELECT * FROM leave_out") fun leaveOuts(): Flow<List<LeaveOut>>
+    @Query("SELECT * FROM leave_out") suspend fun allLeaveOuts(): List<LeaveOut>
+    @Query("SELECT leaveOut FROM leave_out WHERE `key` = :key") suspend fun leaveOut(key: String): Boolean?
+    @Upsert suspend fun upsertLeaveOuts(l: List<LeaveOut>)
+    @Query("DELETE FROM leave_out WHERE `key` IN (:keys)") suspend fun deleteLeaveOuts(keys: List<String>)
+    @Query("DELETE FROM leave_out") suspend fun clearLeaveOuts()
 
     @Query("SELECT * FROM monthly") fun monthly(): Flow<List<MonthlyEntry>>
     @Query("SELECT * FROM monthly") suspend fun allMonthly(): List<MonthlyEntry>
@@ -164,10 +211,12 @@ interface WallyDao {
 @Database(
     entities = [
         Txn::class, VendorRule::class, Review::class, SeenSms::class, Rate::class, MonthlyEntry::class,
-        Income::class, Goal::class, CategoryLimit::class,
+        Income::class, Goal::class, CategoryLimit::class, CategoryRow::class, LeaveOut::class,
     ],
-    version = 3, exportSchema = true, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    version = 4, exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
+@TypeConverters(Converters::class)
 abstract class WallyDb : RoomDatabase() {
     abstract fun dao(): WallyDao
 

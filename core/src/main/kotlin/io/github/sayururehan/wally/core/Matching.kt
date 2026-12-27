@@ -51,7 +51,7 @@ object Matching {
         val opposite = when (new.type) { TxnType.TRANSFER_OUT -> TxnType.CREDIT; TxnType.CREDIT -> TxnType.TRANSFER_OUT; else -> return Result.New }
         closest.firstOrNull { other ->
             val fee = if (new.type == TxnType.TRANSFER_OUT) new.amountMinor - other.amountMinor else other.amountMinor - new.amountMinor
-            other.type == opposite && !other.excluded && apart(other) <= OWN_TRANSFER_MS && fee in 0..MAX_FEE && differentAccounts(new, other)
+            other.type == opposite && (!other.excluded || other.merchantKey == CardBills.RECEIVED_KEY) && apart(other) <= OWN_TRANSFER_MS && fee in 0..MAX_FEE && differentAccounts(new, other)
         }?.let { return Result.OwnTransfer(it) }
         return Result.New
     }

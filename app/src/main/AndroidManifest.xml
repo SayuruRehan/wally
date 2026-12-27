@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <!-- For category limit warnings. Asked for when the first limit is set. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- To lock Wally with the phone's own fingerprint, face or PIN check. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Only for net/Http.kt, which talks to GitHub and a public exchange-rate table. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -30,6 +32,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:configChanges="uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

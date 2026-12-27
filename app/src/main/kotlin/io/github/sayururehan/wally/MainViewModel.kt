@@ -1,13 +1,20 @@
 package io.github.sayururehan.wally
 
 import android.app.Application
+import android.app.UiModeManager
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sayururehan.wally.core.Alert
 import io.github.sayururehan.wally.core.Alerts
 import io.github.sayururehan.wally.core.Budget
 import io.github.sayururehan.wally.core.Budgets
+import io.github.sayururehan.wally.core.CardBill
+import io.github.sayururehan.wally.core.CardBills
+import io.github.sayururehan.wally.core.Categories
 import io.github.sayururehan.wally.core.Category
 import io.github.sayururehan.wally.core.LimitUse
 import io.github.sayururehan.wally.core.Limits
@@ -16,17 +23,21 @@ import io.github.sayururehan.wally.core.Monthly
 import io.github.sayururehan.wally.core.MonthlyPayment
 import io.github.sayururehan.wally.core.MonthSummary
 import io.github.sayururehan.wally.core.Period
+import io.github.sayururehan.wally.core.SealedFile
 import io.github.sayururehan.wally.core.Spending
 import io.github.sayururehan.wally.core.TrendMonth
 import io.github.sayururehan.wally.core.Trends
 import io.github.sayururehan.wally.core.TxnType
 import io.github.sayururehan.wally.data.Backup
 import io.github.sayururehan.wally.data.CategoryLimit
+import io.github.sayururehan.wally.data.CategoryRow
 import io.github.sayururehan.wally.data.Goal
 import io.github.sayururehan.wally.data.Income
+import io.github.sayururehan.wally.data.LeaveOut
 import io.github.sayururehan.wally.data.MonthlyEntry
 import io.github.sayururehan.wally.data.Prefs
 import io.github.sayururehan.wally.data.Review
+import io.github.sayururehan.wally.data.Theme
 import io.github.sayururehan.wally.data.Txn
 import io.github.sayururehan.wally.update.Release
 import io.github.sayururehan.wally.update.Updater
@@ -35,6 +46,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,7 +59,17 @@ import kotlinx.coroutines.withContext
 val zone: ZoneId get() = ZoneId.systemDefault()
 fun dayOf(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
 
-data class Filter(val query: String = "", val category: Category? = null, val period: Period? = null, val needsRupees: Boolean = false)
+/** Empty sets mean everything. */
+data class Filter(
+    val query: String = "", val categories: Set<Category> = emptySet(), val banks: Set<String> = emptySet(),
+    val period: Period? = null, val needsRupees: Boolean = false,
+)
+
+/** A short message at the bottom of the screen, with a way back if it reports a change. */
+class Notice(val text: String, val undo: (suspend () -> Unit)? = null)
+
+/** A backup file the user has picked, waiting for their go-ahead. */
+data class Restoring(val file: ByteArray, val locked: Boolean, val problem: String? = null)
 
 data class UiState(
     val txns: List<Txn>,
@@ -68,6 +90,9 @@ data class UiState(
     val alerts: List<Alert>,
     /** Oldest first, ending with the running month. */
     val trends: List<TrendMonth>,
+    val categories: Categories,
+    /** Payments that may be credit card bills, for the user to decide on. */
+    val cardBills: List<CardBill<Txn>>,
 )
 
 data class Plan(val incomes: List<Income>, val goals: List<Goal>, val limits: List<CategoryLimit>)
@@ -87,17 +112,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val importing = MutableStateFlow(false)
     val update = MutableStateFlow<Release?>(null)
     val updateStatus = Updater.status
-    /** A short message to show once at the bottom of the screen. */
-    val notice = MutableStateFlow<String?>(null)
+    val notice = MutableStateFlow<Notice?>(null)
+    val prefs = settings.prefs
+    val backup = settings.backup
+    val restoring = MutableStateFlow<Restoring?>(null)
+    /** True while a password is being worked on, which takes a second or two. */
+    val busy = MutableStateFlow(false)
+    val trendCategories = MutableStateFlow(emptySet<Category>())
 
+    private fun say(text: String, undo: (suspend () -> Unit)? = null) { notice.value = Notice(text, undo) }
+
+    fun noticeDone(n: Notice, undo: Boolean) {
+        notice.compareAndSet(n, null)
+        if (undo) viewModelScope.launch { n.undo?.invoke() }
+    }
+
+    /** True while the user still has to unlock Wally. */
+    val locked = MutableStateFlow(settings.prefs.value.lock)
+    private var leftAt = 0L
+    fun left() { leftAt = SystemClock.elapsedRealtime() }
+    /** Short trips, such as copying a number from another app, don't lock it. */
+    fun returned() { if (leftAt > 0 && prefs.value.lock && SystemClock.elapsedRealtime() - leftAt > 60_000) locked.value = true }
+
+    private class Choices(
+        val monthly: List<MonthlyEntry>, val plan: Plan, val dismissed: Set<String>, val categories: List<CategoryRow>, val leaveOuts: List<LeaveOut>,
+    )
     private val plan = combine(repo.incomes, repo.goals, repo.limits, ::Plan)
 
-    val state = combine(repo.txns, repo.reviews, settings.prefs, month, combine(repo.monthly, plan, settings.dismissed, ::Triple)) { txns, reviews, prefs, m, (choices, plan, dismissed) ->
+    val state = combine(repo.txns, repo.reviews, settings.prefs, month, combine(repo.monthly, plan, settings.dismissed, repo.categories, repo.leaveOuts, ::Choices)) { txns, reviews, prefs, m, choices ->
+        val plan = choices.plan
         val today = LocalDate.now()
         val current = Period.of(today, prefs.startDay)
         val shown = m?.let { Period(it, prefs.startDay) } ?: current
         val summary = Spending.summarise(txns, shown, today, zone, prefs.countCash)
-        val monthly = Monthly.list(txns, choices, today, zone)
+        val monthly = Monthly.list(txns, choices.monthly, today, zone)
         UiState(
             txns, reviews, summary,
             first = txns.lastOrNull()?.let { Period.of(dayOf(it.occurredAt), prefs.startDay) } ?: current,
@@ -107,8 +155,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             plan = plan,
             history = Budgets.history(txns, current, zone, prefs.countCash, plan.incomes, plan.goals),
             usual = Limits.usual(txns, current, zone, prefs.countCash),
-            alerts = if (prefs.paymentAlerts) Alerts.find(txns, monthly, System.currentTimeMillis()).filter { it.id !in dismissed } else emptyList(),
+            alerts = if (prefs.paymentAlerts) Alerts.find(txns, monthly, System.currentTimeMillis()).filter { it.id !in choices.dismissed } else emptyList(),
             trends = Trends.months(txns, current, zone, prefs.countCash),
+            categories = Categories(choices.categories),
+            cardBills = CardBills.find(txns, choices.leaveOuts.map { it.key }.toSet()),
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -126,6 +176,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.convertForeign()
             wally.limitAlerts.check(notify = false) // The user is looking at the app, so there's no need.
             wally.paymentAlerts.check(notify = false)
+            wally.backupFiles.saveWeekly()
         }
         val due = System.currentTimeMillis() - settings.updateCheckedAt > 86_400_000L
         if (settings.prefs.value.checkUpdates && due) checkForUpdate(quiet = true)
@@ -138,6 +189,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setPrefs(p: Prefs) {
         val before = settings.prefs.value
         settings.save(p)
+        if (p.theme != before.theme && Build.VERSION.SDK_INT >= 31) {
+            // Tells Android too, so that the screen shown while Wally starts matches.
+            getApplication<Application>().getSystemService(UiModeManager::class.java).setApplicationNightMode(
+                when (p.theme) { Theme.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO; Theme.LIGHT -> UiModeManager.MODE_NIGHT_NO; Theme.DARK -> UiModeManager.MODE_NIGHT_YES },
+            )
+        }
         if (p.startDay != before.startDay) month.value = null
         if (p.startDay != before.startDay || p.countCash != before.countCash) viewModelScope.launch {
             repo.carryBudget(Period.of(LocalDate.now(), before.startDay), Period.of(LocalDate.now(), p.startDay))
@@ -169,49 +226,118 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repo.saveMonthly(MonthlyEntry(known.key, name.trim(), known.category, "LKR", amountMinor, day, hidden = false))
     }
     fun removeMonthly(p: MonthlyPayment) = viewModelScope.launch {
+        val before = repo.monthlyEntry(p.merchantKey)
         repo.saveMonthly(MonthlyEntry(p.merchantKey, p.name, p.category, p.currency, p.amountMinor, p.nextDue.dayOfMonth, hidden = true))
+        say("Removed ${p.name}. Your payments stay.") { repo.putBackMonthly(p.merchantKey, before) }
     }
-    fun delete(t: Txn) = viewModelScope.launch { repo.delete(t) }
-    fun dismiss(r: Review) = viewModelScope.launch { repo.dismiss(r) }
+
+    private fun payments(t: List<Txn>) = if (t.size == 1) t[0].merchant else "${t.size} payments"
+    fun delete(t: List<Txn>) = viewModelScope.launch {
+        repo.delete(t)
+        say("Deleted ${payments(t)}") { repo.putBack(t) }
+    }
+    fun setCategory(t: List<Txn>, c: Category) = viewModelScope.launch {
+        repo.setCategory(t, c)
+        say("Moved ${payments(t)} to ${repo.categoryNames().label(c)}") { repo.putBack(t) }
+        wally.limitAlerts.check(notify = false)
+    }
+    fun setExcluded(t: List<Txn>, excluded: Boolean) = viewModelScope.launch {
+        repo.setExcluded(t, excluded)
+        say(if (excluded) "Left out ${payments(t)}" else "Counting ${payments(t)}") { repo.putBack(t) }
+        wally.limitAlerts.check(notify = false)
+    }
+    fun answer(b: CardBill<Txn>, leaveOut: Boolean) = viewModelScope.launch {
+        repo.answer(b, leaveOut)
+        say(if (leaveOut) "Left out of your spending" else "Still counted") { repo.forgetAnswer(b) }
+    }
+    fun dismiss(r: List<Review>) = viewModelScope.launch {
+        repo.dismiss(r)
+        say(if (r.size == 1) "Message removed" else "${r.size} messages removed") { repo.putBackReviews(r) }
+    }
+
+    /** [c] is null for a new category. */
+    fun saveCategory(c: Category?, label: String, icon: String, hidden: Boolean) = viewModelScope.launch {
+        repo.saveCategory(CategoryRow(c ?: Category("own:${UUID.randomUUID()}"), label.trim(), icon, hidden))
+    }
+    fun deleteCategory(c: Category) = viewModelScope.launch {
+        val before = repo.export()
+        val name = repo.categoryNames().label(c)
+        repo.deleteCategory(c)
+        trendCategories.value -= c
+        filter.value = filter.value.let { it.copy(categories = it.categories - c) }
+        say("Deleted $name") { repo.restore(before) }
+    }
 
     fun checkForUpdate(quiet: Boolean) = viewModelScope.launch {
         try {
             update.value = wally.updater.findUpdate()
             settings.updateCheckedAt = System.currentTimeMillis()
-            if (!quiet && update.value == null) notice.value = "You have the latest version"
+            if (!quiet && update.value == null) say("You have the latest version")
         } catch (_: IOException) {
-            if (!quiet) notice.value = "Couldn't reach GitHub. Check your connection."
+            if (!quiet) say("Couldn't reach GitHub. Check your connection.")
         }
     }
     fun canInstall() = wally.updater.canInstall()
     fun install(r: Release) = viewModelScope.launch { wally.updater.install(r) }
 
-    fun export(to: Uri) = viewModelScope.launch {
-        notice.value = try {
-            val text = repo.export()
-            withContext(Dispatchers.IO) {
-                (getApplication<Application>().contentResolver.openOutputStream(to, "wt") ?: throw IOException())
-                    .use { it.write(text.toByteArray()) }
-            }
+    /** @param locked with the backup password, which must be set. Otherwise anyone can read the file. */
+    fun saveBackup(to: Uri, locked: Boolean) = viewModelScope.launch {
+        say(try {
+            wally.backupFiles.save(to, if (locked) settings.backupKey ?: return@launch else null)
             "Backup saved"
         } catch (_: IOException) {
             "Couldn't save the backup there"
+        })
+    }
+
+    /** Older backups keep the password they were made with. */
+    fun setBackupPassword(password: String, then: () -> Unit) = viewModelScope.launch {
+        busy.value = true
+        try { settings.backupKey = withContext(Dispatchers.Default) { SealedFile.Key.of(password) } } finally { busy.value = false }
+        then()
+    }
+
+    /** Starts weekly backups to [folder], or stops them if it is null. Saves the first one right away. */
+    fun setBackupFolder(folder: Uri?) = viewModelScope.launch {
+        val resolver = getApplication<Application>().contentResolver
+        val access = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val old = settings.backup.value.folder?.let(Uri::parse)
+        try {
+            if (folder != null) resolver.takePersistableUriPermission(folder, access)
+            if (old != null && old != folder) resolver.releasePersistableUriPermission(old, access)
+        } catch (_: SecurityException) {
+            if (folder != null) { say("Wally can't keep using that folder. Choose another one."); return@launch }
+        }
+        settings.saveBackupState(settings.backup.value.copy(folder = folder?.toString(), weeklyAt = 0, failed = false))
+        if (folder == null) return@launch
+        wally.backupFiles.saveWeekly()
+        if (!settings.backup.value.failed) say("Backup saved. The next one is in a week.")
+    }
+
+    fun openBackup(from: Uri) = viewModelScope.launch {
+        try {
+            val file = wally.backupFiles.read(from)
+            restoring.value = Restoring(file, SealedFile.isSealed(file))
+        } catch (_: IOException) {
+            say("Couldn't open that file")
         }
     }
 
-    fun restore(from: Uri) = viewModelScope.launch {
-        notice.value = try {
-            val text = withContext(Dispatchers.IO) {
-                (getApplication<Application>().contentResolver.openInputStream(from) ?: throw IOException())
-                    .use { it.readBytes().decodeToString() }
-            }
+    fun restore(password: String?) = viewModelScope.launch {
+        val r = restoring.value ?: return@launch
+        busy.value = true
+        try {
+            val text = if (r.locked) withContext(Dispatchers.Default) { SealedFile.open(r.file, password.orEmpty()) } else r.file.decodeToString()
+            val before = repo.export()
             val n = repo.restore(text)
+            restoring.value = null
             refresh()
-            "Restored $n transactions"
+            say("Restored ${if (n == 1) "1 payment" else "$n payments"}") { repo.restore(before); refresh() }
+        } catch (_: SealedFile.CannotOpen) {
+            restoring.value = r.copy(problem = "That didn't open it. Check the password. If you're sure it's right, the file is damaged.")
         } catch (e: Backup.InvalidBackup) {
-            e.message
-        } catch (_: IOException) {
-            "Couldn't open that file"
-        }
+            restoring.value = null
+            say(e.message!!)
+        } finally { busy.value = false }
     }
 }

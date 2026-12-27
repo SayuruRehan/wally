@@ -29,7 +29,7 @@ jobs:
       - name: Build the app, and other versions to test updating
         env:
           # The commit of the last release. Raise it after each release.
-          PREVIOUS_RELEASE: "d46db22"
+          PREVIOUS_RELEASE: "8cdc252"
         run: |
           mkdir -p out
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --console=plain

@@ -13,17 +13,19 @@ class LimitAlerts(private val context: Context, private val repository: Reposito
     /** With [notify] off, it only notes where things stand, so what the user has already seen isn't announced later. */
     suspend fun check(notify: Boolean) {
         val (period, uses) = repository.limitUse(LocalDate.now())
+        if (uses.isEmpty()) return
+        val names = repository.categoryNames()
         for (use in uses) {
             val before = settings.warned(use.category, period)
             if (use.level == before) continue
-            if (notify && use.level > before) show(use)
+            if (notify && use.level > before) show(use, names.label(use.category))
             settings.setWarned(use.category, period, use.level)
         }
     }
 
-    private fun show(use: LimitUse) = Notifications.show(
-        context, Notifications.Channel.LIMITS, use.category.ordinal,
-        if (use.level == 100) "${use.category.label}: limit reached" else "${use.category.label}: ${use.percent}% of your limit used",
+    private fun show(use: LimitUse, name: String) = Notifications.show(
+        context, Notifications.Channel.LIMITS, use.category.id.hashCode(),
+        if (use.level == 100) "$name: limit reached" else "$name: ${use.percent}% of your limit used",
         "${Money.format(use.spentMinor, cents = false)} of ${Money.format(use.limitMinor, cents = false)} spent this month",
     )
 }
