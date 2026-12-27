@@ -1,0 +1,55 @@
+# Wally
+
+A private expense tracker for Android, made for Sri Lanka. Wally reads the SMS alerts your bank already sends you and shows where your money goes. Everything stays on your phone.
+
+- **Automatic.** Card payments appear as soon as the bank's SMS arrives. Past messages are imported the first time you open it.
+- **Private.** No account, no server, no analytics. Wally goes online only to look for new versions on GitHub, and you can turn that off.
+- **Learns your vendors.** Change a vendor's category once and it applies to all their payments.
+- **Updates itself.** New releases install over the old version and keep your data.
+
+Works with **Commercial Bank of Ceylon** (COMBANK). Other banks can be added, see below.
+
+## Install
+
+1. Download the APK from [Releases](https://github.com/SayuruRehan/wally/releases/latest) and open it.
+2. Open Wally and tap **Allow SMS access**.
+3. If Android blocks it, open Wally's app info, tap **⋮**, then **Allow restricted settings**, and try again. Android does this for apps from outside the Play Store.
+
+Needs Android 8.0 or newer.
+
+## Privacy
+
+- Transactions are kept in the app's private storage. The text of an SMS isn't saved, except for messages Wally couldn't read, until you deal with them.
+- Android's cloud backup is off for Wally. To move phones, use **Settings > Save backup**. The file isn't encrypted.
+- All networking is in [`Updater.kt`](app/src/main/kotlin/io/github/sayururehan/wally/update/Updater.kt), which only talks to GitHub. The build fails if networking code appears anywhere else.
+
+## What counts as spending
+
+Purchases, transfers out and cash withdrawals. Refunds are taken off. Declined payments and money coming in don't count. Foreign payments stay out of the total until you add the rupee amount, because Wally doesn't look up exchange rates.
+
+Buy-now-pay-later payments show the provider, such as Mintpay, if that's the name in the bank's SMS.
+
+## Build it
+
+Open the folder in Android Studio, or run `./gradlew :app:assembleDebug`. `./gradlew :core:test` runs the parser tests and needs no phone.
+
+## Add a bank or message format
+
+Message formats live in [`core`](core/src/main/kotlin/io/github/sayururehan/wally/core). For another bank, implement `BankParser` and add it to `Banks`. Include tests, and **change every name, number and amount** in sample messages before you share them.
+
+## Releasing
+
+Once only, on your own computer, run `scripts/create-signing-key.sh`. It needs Java and the [GitHub CLI](https://cli.github.com). On Windows, use Git Bash. **Back up the key it makes.** Android only accepts updates signed with the same key.
+
+For each release:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub builds, signs and publishes the APK. Installed apps offer it within a day.
+
+## Licence
+
+[MIT](LICENSE)

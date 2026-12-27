@@ -1,0 +1,8 @@
+<!-- A receipt with a torn edge, whose zigzag makes a W. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#F6F9F7"
+        android:pathData="M34,32a4,4 0,0 1,4 -4h32a4,4 0,0 1,4 4v44l-10,-10l-10,10l-10,-10l-10,10z" />
+    <path android:fillColor="#0F5C52" android:pathData="M42,38h24v4h-24z" />
+    <path android:fillColor="#E0A030" android:pathData="M42,48h15v4h-15z" />
+</vector>

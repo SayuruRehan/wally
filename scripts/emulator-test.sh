@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Runs the app on an emulator with made-up bank messages. Used by CI.
+set -euo pipefail
+APP=io.github.sayururehan.wally
+mkdir -p out
+
+shot() { sleep 2; adb exec-out screencap -p > "out/$1.png"; }
+screen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml; }
+wait_for() {
+  for _ in $(seq 20); do if screen | grep -qF "$1"; then return; fi; sleep 1; done
+  echo "::error::Never saw on screen: $1"; screen | grep -oE 'text="[^"]+"' | head -60; adb logcat -d -t 200 '*:E'; shot failure; exit 1
+}
+tap() {
+  local b; b=$(screen | tr '>' '\n' | grep -F "text=\"$1\"" | tail -1 | grep -oE 'bounds="[^"]+"' | grep -oE '[0-9]+' | tr '\n' ' ')
+  # shellcheck disable=SC2086
+  set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 1
+}
+sms() { # days ago, body
+  local ms=$(( ($(date +%s) - $1 * 86400) * 1000 ))
+  echo "content insert --uri content://sms/inbox --bind address:s:COMBANK --bind date:l:$ms --bind date_sent:l:$ms --bind read:i:1 --bind body:s:'$2'"
+}
+
+echo "== Parser tests on Android's own regex engine"
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w $APP.debug.test/androidx.test.runner.AndroidJUnitRunner | tee out/instrumented.txt
+grep -q '^OK (' out/instrumented.txt
+adb uninstall $APP.debug
+
+echo "== Put messages in the inbox"
+adb root; adb wait-for-device; sleep 3
+D() { TZ=Asia/Colombo date -d "$1 days ago" +%d/%m/%y; }
+{
+  p() { sms "$1" "Dear Cardholder, Purchase at $2 for $3 on $(D "$1") 06:15 AM has been authorised on your debit card ending #1234."; }
+  p 0 "UBER   *EATS COLOMBO LK" "LKR 2,150.00"
+  p 0 "PICKME COLOMBO LK" "LKR 640.00"
+  p 1 "KEELLS SUPER NUGEGODA LK" "LKR 8,420.50"
+  p 2 "MINTPAY COLOMBO LK" "LKR 3,333.33"
+  p 3 "NETFLIX.COM" "USD 9.99"
+  p 4 "LAKMAL PHARMACY COLOMBO 03 LK" "LKR 1,275.00"
+  p 5 "ZEBRA HOLDINGS LK" "LKR 990.00"
+  p 6 "UBER *TRIP HELP.UBER.COM" "LKR 1,180.00"
+  p 31 "KEELLS SUPER NUGEGODA LK" "LKR 12,000.00"
+  p 35 "DARAZ COLOMBO LK" "LKR 4,500.00"
+  sms 2 "Dear Cardholder, Withdrawal at KOLLUPITIYA BRANCH for LKR 5,000.00 on $(D 2) 09:00 AM has been authorised on your debit card ending #1234"
+  sms 1 "Dear Cardholder, Purchase at DARAZ for LKR 99,000.00 on $(D 1) 10:00 AM has been declined on your debit card ending #1234"
+  sms 1 "482913 is your OTP for purchase of LKR 77,000.00 at DARAZ. Do not share."
+  sms 3 "Bill settlement LKR 2,300.00 processed ref 88213"
+} > out/seed.sh
+adb push out/seed.sh /data/local/tmp/seed.sh; adb shell sh /data/local/tmp/seed.sh
+test "$(adb shell content query --uri content://sms/inbox --projection _id | grep -c Row)" = 14
+
+echo "== First start"
+adb install out/old.apk
+adb shell am start -W -n $APP/.MainActivity
+wait_for "Allow SMS access"; shot 1-welcome
+adb shell pm grant $APP android.permission.READ_SMS
+adb shell pm grant $APP android.permission.RECEIVE_SMS
+adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity
+wait_for "1 bank message needs a look"; shot 2-home
+adb shell input swipe 500 1800 500 500 400; shot 3-home-lower
+tap Transactions; wait_for "Uber Eats"; wait_for "Declined"; shot 4-transactions
+if screen | grep -q '77,000'; then echo "::error::A one-time code was recorded"; exit 1; fi
+
+echo "== Teach it a category"
+adb shell input swipe 500 1700 500 700 400; sleep 1
+tap "Zebra Holdings"; wait_for "Leave out of my spending"; tap "Shopping"; wait_for "Do this for every"; shot 5-edit
+tap "Save"; tap "Settings"; wait_for "You have version 0.1.0"; shot 6-settings
+tap "Home"; wait_for "Spent"
+TOTAL=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1); echo "Total before update: $TOTAL"
+
+echo "== A message arrives while the app is closed"
+adb shell input keyevent HOME; adb shell am kill $APP
+if adb emu sms send COMBANK "Dear Cardholder, Purchase at LIVE TEST CAFE for LKR 100.00 on $(D 0) 06:20 AM has been authorised on your debit card ending #1234." | tee out/live.txt | grep -q OK; then
+  sleep 5; adb shell am start -W -n $APP/.MainActivity; tap Transactions; wait_for "Live Test Cafe"
+  adb logcat -d | grep -c "$APP" || true
+  # Both the receiver and the inbox scan have seen it by now. It must be there once.
+  test "$(screen | grep -oF 'text="Live Test Cafe"' | wc -l)" = 1
+  tap Home; TOTAL=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1); echo "Total with live message: $TOTAL"
+else
+  echo "::error::The emulator couldn't send an SMS from COMBANK"; exit 1
+fi
+
+echo "== Install the newer version over the old one"
+adb install -r out/new.apk
+adb shell am start -W -n $APP/.MainActivity
+wait_for "Spent"; AFTER=$(screen | grep -oE 'text="Rs [0-9,]+"' | head -1)
+echo "Total after update: $AFTER"; test "$TOTAL" = "$AFTER"
+tap Settings; wait_for "You have version 0.1.1"
+adb shell cmd uimode night yes; tap Home; shot 7-dark
+echo "All emulator checks passed" | tee out/result.txt

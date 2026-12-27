@@ -1,0 +1,57 @@
+package io.github.sayururehan.wally.data
+
+import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.TxnType
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** The backup file format: plain JSON the user can open and read. */
+object Backup {
+    class Data(val txns: List<Txn>, val rules: List<VendorRule>, val reviews: List<Review>, val seen: List<SeenSms>)
+    class InvalidBackup(message: String) : Exception(message)
+
+    private const val FORMAT = 1
+
+    fun write(d: Data): String = JSONObject().apply {
+        put("app", "wally")
+        put("format", FORMAT)
+        put("transactions", d.txns.toJson { t ->
+            put("type", t.type.name); put("amountMinor", t.amountMinor); put("currency", t.currency)
+            put("lkrMinor", t.lkrMinor ?: JSONObject.NULL); put("merchant", t.merchant); put("merchantKey", t.merchantKey)
+            put("category", t.category.name); put("occurredAt", t.occurredAt); put("account", t.account ?: JSONObject.NULL)
+            put("bank", t.bank ?: JSONObject.NULL); put("note", t.note); put("excluded", t.excluded)
+        })
+        put("vendorRules", d.rules.toJson { r -> put("merchantKey", r.merchantKey); put("name", r.name); put("category", r.category.name) })
+        put("review", d.reviews.toJson { r -> put("sender", r.sender); put("body", r.body); put("sentAt", r.sentAt) })
+        put("seen", d.seen.toJson { s -> put("hash", s.hash); put("sentAt", s.sentAt) })
+    }.toString(1)
+
+    fun read(text: String): Data = try {
+        val o = JSONObject(text)
+        if (o.optString("app") != "wally") throw InvalidBackup("This isn't a Wally backup file.")
+        if (o.getInt("format") > FORMAT) throw InvalidBackup("This backup is from a newer version of Wally. Update the app first.")
+        Data(
+            txns = o.getJSONArray("transactions").map { t ->
+                Txn(
+                    type = TxnType.valueOf(t.getString("type")), amountMinor = t.getLong("amountMinor"), currency = t.getString("currency"),
+                    lkrMinor = if (t.isNull("lkrMinor")) null else t.getLong("lkrMinor"),
+                    merchant = t.getString("merchant"), merchantKey = t.getString("merchantKey"), category = Category.of(t.getString("category")),
+                    occurredAt = t.getLong("occurredAt"), account = t.text("account"), bank = t.text("bank"),
+                    note = t.getString("note"), excluded = t.getBoolean("excluded"),
+                )
+            },
+            rules = o.getJSONArray("vendorRules").map { VendorRule(it.getString("merchantKey"), it.getString("name"), Category.of(it.getString("category"))) },
+            reviews = o.getJSONArray("review").map { Review(sender = it.getString("sender"), body = it.getString("body"), sentAt = it.getLong("sentAt")) },
+            seen = o.getJSONArray("seen").map { SeenSms(it.getString("hash"), it.getLong("sentAt")) },
+        )
+    } catch (_: JSONException) {
+        throw InvalidBackup("This file is damaged or isn't a Wally backup.")
+    } catch (_: IllegalArgumentException) {
+        throw InvalidBackup("This file is damaged or isn't a Wally backup.")
+    }
+
+    private fun JSONObject.text(key: String) = if (isNull(key)) null else getString(key)
+    private fun <T> List<T>.toJson(fill: JSONObject.(T) -> Unit) = JSONArray().also { a -> forEach { a.put(JSONObject().apply { fill(it) }) } }
+    private fun <T> JSONArray.map(f: (JSONObject) -> T): List<T> = List(length()) { f(getJSONObject(it)) }
+}

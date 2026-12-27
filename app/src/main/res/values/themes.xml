@@ -1,0 +1,7 @@
+<resources>
+    <color name="surface">#F6F9F7</color>
+    <color name="icon_bg">#0F5C52</color>
+    <style name="Theme.Wally" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/surface</item>
+    </style>
+</resources>
