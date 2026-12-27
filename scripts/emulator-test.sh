@@ -35,7 +35,9 @@ adb push out/new-debug.apk /data/local/tmp/newer.apk
 adb shell "cat /data/local/tmp/newer.apk | run-as $APP.debug sh -c 'mkdir -p cache && cat > cache/newer.apk'"
 adb shell am instrument -w -e class $APP.SelfUpdateTest $APP.debug.test/androidx.test.runner.AndroidJUnitRunner > out/selfupdate.txt 2>&1 &
 sleep 8; shot 8-update-prompt
-if screen | grep -q 'text="Update"'; then echo "Android asked for confirmation"; tap Update; fi
+for LABEL in UPDATE Update; do
+  if screen | grep -q "text=\"$LABEL\""; then echo "Android asked for confirmation"; tap $LABEL; break; fi
+done
 for _ in $(seq 20); do [ "$(version)" = versionName=0.1.1 ] && break; sleep 1; done
 version; cat out/selfupdate.txt
 test "$(version)" = versionName=0.1.1

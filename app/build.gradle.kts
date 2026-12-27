@@ -24,6 +24,7 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersion
+        manifestPlaceholders["appLabel"] = "Wally"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Forks: point this at your own repository.
         buildConfigField("String", "UPDATE_REPO", "\"SayuruRehan/wally\"")
@@ -37,7 +38,10 @@ android {
         }
     }
     buildTypes {
-        debug { applicationIdSuffix = ".debug"; versionNameSuffix = "" }
+        debug {
+            applicationIdSuffix = ".debug" // Installs beside the real app.
+            manifestPlaceholders["appLabel"] = "Wally Test"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

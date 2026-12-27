@@ -36,6 +36,8 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk out/new.apk
           cp app/build/outputs/apk/debug/app-debug.apk out/new-debug.apk
           ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: wally-test-apk, path: out/wally-test.apk }
       - name: Allow the emulator to use hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
