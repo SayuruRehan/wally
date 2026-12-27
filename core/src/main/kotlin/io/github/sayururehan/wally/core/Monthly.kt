@@ -43,7 +43,7 @@ object Monthly {
 
     fun list(txns: List<Spend>, choices: List<MonthlyChoice>, today: LocalDate, zone: ZoneId): List<MonthlyPayment> {
         fun day(t: Spend) = Instant.ofEpochMilli(t.occurredAt).atZone(zone).toLocalDate()
-        val byVendor = txns.filter { it.type == TxnType.PURCHASE }.groupBy { it.merchantKey }
+        val byVendor = txns.filter { it.type == TxnType.PURCHASE && !Merchants.isCatchAll(it.merchantKey) }.groupBy { it.merchantKey }
         val chosen = choices.associateBy { it.merchantKey }
 
         val found = byVendor.filterKeys { it !in chosen }.mapNotNull { (_, all) ->

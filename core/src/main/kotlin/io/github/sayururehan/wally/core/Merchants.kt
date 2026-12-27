@@ -34,6 +34,15 @@ data class Merchant(val name: String, val category: Category) {
 object Merchants {
     /** The bank doesn't say who an online transfer goes to, so they all share this name. */
     const val ONLINE_TRANSFER = "Online bank transfer"
+    const val CARD_PURCHASE = "Card purchase"
+    const val BILL_PAYMENT = "Bill payment"
+    const val BANK_CHARGES = "Bank charges"
+    const val CHEQUE = "Cheque"
+
+    private val catchAll = setOf(ONLINE_TRANSFER, CARD_PURCHASE, BILL_PAYMENT, CHEQUE, "JustPay", "Account debit").map(Merchant::keyOf).toSet()
+
+    /** True for names that stand for many different payees, because the bank didn't say which. */
+    fun isCatchAll(merchantKey: String) = merchantKey in catchAll
 
     private class Brand(val name: String, val category: Category, pattern: String) {
         val regex = Regex(pattern, RegexOption.IGNORE_CASE)
@@ -103,7 +112,7 @@ object Merchants {
         Category.HEALTH to """pharmac|hospital|medical|clinic|dental|channell?ing|\blab""",
         Category.TRAVEL to """airline|airways|hotel|resort|\bvilla""",
         Category.EDUCATION to """school|college|university|institute|udemy|coursera|book\s?shop|bookstore""",
-        Category.BILLS to """insurance|assurance|telecom|electricity|utility""",
+        Category.BILLS to """^bank charges$|^bill payment$|insurance|assurance|telecom|electricity|utility""",
         Category.ENTERTAINMENT to """cinema|theatre|\bgames?\b""",
         Category.SHOPPING to """fashion|clothing|textile|boutique|\bstore|\bmart\b|jewel|electronics|\bshop""",
     ).map { (c, p) -> c to Regex(p, RegexOption.IGNORE_CASE) }

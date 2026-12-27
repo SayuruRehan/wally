@@ -20,7 +20,15 @@ A private expense tracker for Android, made for Sri Lanka. Wally reads the SMS a
   <img src="docs/screenshots/monthly.jpg" width="240" alt="Monthly payments, with the next date for each">
 </p>
 
-Works with **Commercial Bank of Ceylon** (COMBANK). Other banks can be added, see below.
+## Banks
+
+| | Banks |
+|---|---|
+| Works | Commercial Bank, Bank of Ceylon, People's Bank, HNB, Seylan, Amana |
+| Should work, needs testing | Sampath, DFCC, NDB, Nations Trust, Pan Asia, People's Bank credit cards |
+| Not read yet, waits for you in the app | NSB, HSBC, Standard Chartered, Cargills Bank, CDB, Union Bank |
+
+If a message is read wrongly, [open an issue](https://github.com/SayuruRehan/wally/issues) with its wording. **Change every name, number and amount first**, because issues are public.
 
 ## Install
 
@@ -40,9 +48,9 @@ Needs Android 8.0 or newer.
 
 ## What counts as spending
 
-Purchases, transfers out and cash withdrawals. Refunds are taken off. Declined payments and money coming in don't count.
+Purchases, transfers out and cash withdrawals, with the bank's fee. Money that leaves one of your accounts and arrives in another within 15 minutes doesn't count. Refunds are taken off. Declined payments and money coming in don't count.
 
-An online transfer is recorded from the approval code the bank sends, because that is the only message seen for it so far. If you cancel a transfer after getting the code, delete it in Wally.
+A ComBank transfer is recorded from its approval code, and gets its payee's name if a confirmation follows. If you cancel a transfer after getting the code, delete it in Wally.
 
 Foreign payments are estimates: that day's market rate from [exchange-api](https://github.com/fawazahmed0/exchange-api), plus a percentage for your bank's charge, 3.5% unless you change it. To correct one, type in the amount from your statement.
 
@@ -54,7 +62,7 @@ Open the folder in Android Studio, or run `./gradlew :app:assembleDebug`. `./gra
 
 ## Add a bank or message format
 
-Message formats live in [`core`](core/src/main/kotlin/io/github/sayururehan/wally/core). For another bank, implement `BankParser` and add it to `Banks`. Include tests, and **change every name, number and amount** in sample messages before you share them.
+Message formats live in [`core`](core/src/main/kotlin/io/github/sayururehan/wally/core). For another bank, extend `TextBank` in `Banks.kt` and add it to the list. Include tests, and **change every name, number and amount** in sample messages before you share them.
 
 ## Releasing
 
@@ -72,6 +80,10 @@ It only needs Git (on Windows, run it in Git Bash). **Back up the folder it make
 2. On GitHub, open **Actions > Release > Run workflow**.
 
 GitHub builds, signs and publishes the APK. Installed apps offer it within a day, or straight away with **Settings > Check now**.
+
+## Thanks
+
+The message formats of banks other than ComBank, and some of ComBank's, were learned from [Salli](https://github.com/leadsgen-tech/salli) (Apache 2.0), another open-source expense tracker for Sri Lanka.
 
 ## Licence
 

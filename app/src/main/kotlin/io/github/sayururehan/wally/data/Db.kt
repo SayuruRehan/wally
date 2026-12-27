@@ -19,7 +19,7 @@ import io.github.sayururehan.wally.core.Category
 import io.github.sayururehan.wally.core.GoalEntry
 import io.github.sayururehan.wally.core.IncomeEntry
 import io.github.sayururehan.wally.core.MonthlyChoice
-import io.github.sayururehan.wally.core.Spend
+import io.github.sayururehan.wally.core.Recorded
 import io.github.sayururehan.wally.core.TxnType
 import kotlinx.coroutines.flow.Flow
 
@@ -35,14 +35,14 @@ data class Txn(
     override val merchantKey: String,
     override val category: Category,
     override val occurredAt: Long,
-    val account: String?,
+    override val account: String?,
     /** Null for entries added by hand. */
-    val bank: String?,
+    override val bank: String?,
     val note: String = "",
     override val excluded: Boolean = false,
     /** True if [lkrMinor] was worked out from an exchange rate, not given by the bank or the user. */
     @ColumnInfo(defaultValue = "0") val lkrEstimated: Boolean = false,
-) : Spend
+) : Recorded
 
 /** The user's choice for a vendor. Wins over the built-in guess. */
 @Entity(tableName = "vendor_rule")
@@ -97,8 +97,7 @@ interface WallyDao {
     @Query("UPDATE txn SET merchant = :name, category = :category WHERE merchantKey = :key")
     suspend fun applyRule(key: String, name: String, category: Category)
 
-    @Query("SELECT * FROM txn WHERE type = 'TRANSFER_OUT' AND amountMinor = :amount AND currency = :currency AND occurredAt BETWEEN :from AND :to")
-    suspend fun transfers(amount: Long, currency: String, from: Long, to: Long): List<Txn>
+    @Query("SELECT * FROM txn WHERE occurredAt BETWEEN :from AND :to") suspend fun between(from: Long, to: Long): List<Txn>
     @Query("SELECT * FROM txn WHERE currency != 'LKR' AND type != 'DECLINED' AND (lkrMinor IS NULL OR lkrEstimated)")
     suspend fun unconverted(): List<Txn>
     /** Leaves the row alone if the user has typed in the real amount in the meantime. */

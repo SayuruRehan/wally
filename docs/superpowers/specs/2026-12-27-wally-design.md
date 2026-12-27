@@ -32,3 +32,7 @@
 - Trends compare a finished month with the average of up to three full months before it. The running month and a partly known first month are shown but never compared or averaged.
 - Payment alerts are worked out on the fly for the last two weeks. Only the ids of alerts already announced or marked as fine are stored.
 - Two SMS with the same text within two minutes are separate charges only if the inbox shows different sending times. The same sending time means one SMS delivered twice.
+- Banks are identified by the SMS sender's name, compared by letters and digits only. Each bank has its own reader. Formats known only from descriptions are marked as needing testing, in the app and the README.
+- One payment can bring several messages. `Matching` joins a debit without a payee to the confirmation that names it, allowing up to Rs 100 of fee between them.
+- Money that leaves one of the user's accounts and arrives in another within 15 minutes, with up to Rs 100 less, is excluded on both sides.
+- When an update adds a bank, the whole inbox is read once for that bank's senders only.

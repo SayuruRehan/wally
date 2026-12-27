@@ -54,7 +54,7 @@ fun Welcome(vm: MainViewModel) {
         Spacer(Modifier.height(32.dp))
         Text("See where your money goes", style = MaterialTheme.typography.headlineLarge)
         Text(
-            "Wally reads the SMS alerts from Commercial Bank and turns them into a record of your spending, including the ones already on your phone.",
+            "Wally reads the SMS alerts from your bank and turns them into a record of your spending, including the ones already on your phone.",
             style = MaterialTheme.typography.bodyLarge,
         )
         Text(

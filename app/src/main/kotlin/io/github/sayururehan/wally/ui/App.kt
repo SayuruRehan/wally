@@ -131,7 +131,7 @@ fun App(vm: MainViewModel) {
                 Tab.HOME -> HomeScreen(vm, ui, onReview = { reviewing = true }, onMonthly = { showMonthly = true }, onBudget = { showBudget = true }, onOpen = { open(Tab.TRANSACTIONS, it) }, onEdit = { editing = Editing(txn = it) })
                 Tab.TRANSACTIONS -> TransactionsScreen(vm, ui, onEdit = { editing = Editing(txn = it) })
                 Tab.TRENDS -> TrendsScreen(ui, onOpen = { open(Tab.TRANSACTIONS, it) })
-                Tab.SETTINGS -> SettingsScreen(vm, ui.prefs, smsAllowed)
+                Tab.SETTINGS -> SettingsScreen(vm, ui.prefs, ui.txns.mapNotNull { it.bank }.toSet(), smsAllowed)
             }
         }
     }

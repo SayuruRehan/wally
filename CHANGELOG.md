@@ -2,17 +2,23 @@
 
 The top section is shown in the app when it offers the update.
 
+## 0.5.0
+
+- More banks: Bank of Ceylon, People's Bank, HNB, Seylan and Amana. Sampath, DFCC, NDB, Nations Trust and Pan Asia should work too, but need testing. Old messages are imported when you open the app.
+- Moving money between your own accounts no longer counts as spending.
+- Transfers show who they went to, if the bank says so.
+- ComBank bill payments, Q+ and JustPay payments are read.
+
+Also new if you're updating from 0.3.0:
+
+- Trends: spending for the last 12 months, with what changed and which vendor was behind it.
+- Alerts for a possible double charge, a subscription that costs more, and unusually large payments.
+
 ## 0.4.0
 
 - Trends: spending for the last 12 months, in total or by category, with what changed and which vendor was behind it.
 - Alerts for a possible double charge, a subscription that costs more, and unusually large payments.
 - Two charges for the same amount in the same minute are now both counted.
-
-Also new if you're updating from 0.2.0:
-
-- What's left to spend, once you add your income and a saving goal.
-- Limits per category, with notifications at 80% and 100%.
-- Your month can start on any day, such as payday. Set it in Settings.
 
 ## 0.3.0
 

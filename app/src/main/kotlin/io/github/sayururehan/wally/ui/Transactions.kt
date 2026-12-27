@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sayururehan.wally.Filter
 import io.github.sayururehan.wally.MainViewModel
 import io.github.sayururehan.wally.UiState
+import io.github.sayururehan.wally.core.Banks
 import io.github.sayururehan.wally.core.Money
 import io.github.sayururehan.wally.core.Spending
 import io.github.sayururehan.wally.core.TxnType
@@ -68,7 +69,7 @@ private fun Filter.matches(t: Txn): Boolean {
     if (period != null && dayOf(t.occurredAt) !in period) return false
     if (needsRupees && !t.needsRupees()) return false
     val q = query.trim()
-    return q.isEmpty() || t.merchant.contains(q, true) || t.note.contains(q, true) || t.category.label.contains(q, true) ||
+    return q.isEmpty() || t.merchant.contains(q, true) || t.note.contains(q, true) || t.category.label.contains(q, true) || t.bank?.let { it.contains(q, true) || Banks.shortName(it).contains(q, true) } == true ||
         Money.format(t.amountMinor, t.currency).contains(q)
 }
 
@@ -77,11 +78,12 @@ private fun Filter.matches(t: Txn): Boolean {
 fun TransactionsScreen(vm: MainViewModel, ui: UiState, onEdit: (Txn) -> Unit) {
     val filter by vm.filter.collectAsStateWithLifecycle()
     val days = remember(ui.txns, filter) { ui.txns.filter(filter::matches).groupBy { dayOf(it.occurredAt) }.toList() }
+    val severalBanks = remember(ui.txns) { ui.txns.mapNotNull { it.bank }.distinct().size > 1 }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
             filter.query, { vm.filter.value = filter.copy(query = it) },
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-            placeholder = { Text("Search vendor, note or amount") }, singleLine = true,
+            placeholder = { Text("Search vendor, bank, note or amount") }, singleLine = true,
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             trailingIcon = {
                 if (filter.query.isNotEmpty()) IconButton({ vm.filter.value = filter.copy(query = "") }) { Icon(Icons.Filled.Close, "Clear search") }
@@ -114,14 +116,14 @@ fun TransactionsScreen(vm: MainViewModel, ui: UiState, onEdit: (Txn) -> Unit) {
                         }
                     }
                 }
-                items(list, key = { "t${it.id}" }) { t -> TxnRow(t) { onEdit(t) } }
+                items(list, key = { "t${it.id}" }) { t -> TxnRow(t, severalBanks) { onEdit(t) } }
             }
         }
     }
 }
 
 @Composable
-private fun TxnRow(t: Txn, onClick: () -> Unit) = Row(
+private fun TxnRow(t: Txn, showBank: Boolean, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
@@ -135,7 +137,8 @@ private fun TxnRow(t: Txn, onClick: () -> Unit) = Row(
             t.excluded -> "Not counted"
             else -> t.category.label
         }
-        Text("$status, ${clock(t.occurredAt)}", style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 1)
+        val bank = if (showBank && t.bank != null) ", ${Banks.shortName(t.bank)}" else ""
+        Text("$status$bank, ${clock(t.occurredAt)}", style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 1)
     }
     Column(horizontalAlignment = Alignment.End) {
         val sign = if (t.type == TxnType.CREDIT || t.type == TxnType.REFUND) "+" else ""

@@ -25,7 +25,7 @@ tap() {
 }
 sms() { # days ago, body
   local ms=$(( ($(date +%s) - $1 * 86400) * 1000 ))
-echo "INSERT INTO sms(address,date,date_sent,read,type,body) VALUES('COMBANK',$ms,$ms,1,1,'$2');"
+echo "INSERT INTO sms(address,date,date_sent,read,type,body) VALUES('${FROM:-COMBANK}',$ms,$ms,1,1,'$2');"
 }
 
 echo "== Parser tests on Android's own regex engine"
@@ -76,6 +76,13 @@ D() { TZ=Asia/Colombo date -d "$1 days ago" +%d/%m/%y; }
   TR="ComBank Digital-Transfer to Other Banks LKR 7,000.00 attempted. Please use code 00000"
   sms 4 "${TR}1 to approve. Do NOT share this number with anyone."
   sms 4 "${TR}2 to approve. Do NOT share this number with anyone."
+  # Banks that the previous release doesn't know.
+  FROM=BOC sms 4 "Online Transfer Credit Rs 7,000.00 To A/C No XXXXXXXXXX321. Balance available Rs 9,000.00 - Thank you for banking with BOC"
+  FROM=BOCONLINE sms 4 "425401 is the one-time password (OTP) to your online payment LKR 88,000.00 from BOC Card 2462 at SOME SHOP"
+  FROM=HNB sms 10 "HNB SMS ALERT: PURCHASE, Debit account:0111***4833,Location:LANKA FILLING STATION, LK,Amount(Approx.):520.00 LKR,Av.Bal:945.00 LKR,Date:$(TZ=Asia/Colombo date -d '10 days ago' +%d.%m.%y),Time:08:37, Hot Line:1"
+  FROM=PeoplesBank sms 12 "Dear Sir/Madam, Your A/C 111-2222****33 has been debited by Rs. 5,025.00 (LPAY Tfr @08:58 $(TZ=Asia/Colombo date -d '12 days ago' +%d/%m/%Y)).[Av_Bal: Rs. 1,046.27 at the time of SMS generated]"
+  FROM=PeoplesBank sms 12 "Fund transfer  Successful. LKR 5,000.00 to Nimal Perera Account ****7870 on $(TZ=Asia/Colombo date -d '12 days ago' +%F) 08:59:09. Call 1961"
+  FROM=HSBC sms 9 "Card 1234 was used for a payment of LKR 5,000.00 at SOME SHOP"
   sms 5 "We wish to confirm a CRM Deposit at 08:37 for Rs. 6,000.00 through SOME BRANCH to your account"
 } > out/seed.sql
 adb push out/seed.sql /data/local/tmp/seed.sql
@@ -83,7 +90,7 @@ SMSDB=/data/user/0/com.android.providers.telephony/databases/mmssms.db
 adb shell content query --uri content://sms/inbox --projection _id || true # Makes Android create the database.
 adb shell "sqlite3 $SMSDB < /data/local/tmp/seed.sql"
 N=$(adb shell "sqlite3 $SMSDB 'SELECT count(*) FROM sms WHERE type=1'" | tr -d '\r')
-echo "Messages in the inbox: $N"; test "$N" = 20
+echo "Messages in the inbox: $N"; test "$N" = 26
 adb shell content query --uri content://sms/inbox --projection address:date | tail -2
 
 # What the app itself has stored.
@@ -114,14 +121,18 @@ echo "== Update to $VERSION"
 adb install -r out/new.apk
 adb shell am start -W -n $APP/.MainActivity; wait_for "Spent"; sleep 3
 expect "the database was upgraded" "PRAGMA user_version" 3
-expect "nothing was lost" "SELECT count(*) FROM txn" "$COUNT"
-expect "spending is unchanged" "$SPENT" "$BEFORE"
+expect "nothing was lost, and 3 entries came from other banks" "SELECT count(*) FROM txn" $((COUNT + 3))
+expect "money moved to the user's own BOC account isn't spending" "SELECT group_concat(bank||excluded) FROM (SELECT bank,excluded FROM txn WHERE amountMinor=700000 ORDER BY bank)" "Bank of Ceylon1,Commercial Bank1"
+expect "two People's Bank messages are one transfer, with its fee and payee" "SELECT merchant||amountMinor||account FROM txn WHERE bank LIKE 'People%'" "Nimal Perera50250033"
+expect "HNB card payment" "SELECT merchant||amountMinor||category FROM txn WHERE bank LIKE 'Hatton%'" "Lanka Filling Station52000TRANSPORT"
+expect "no one-time code was recorded" "SELECT count(*) FROM txn WHERE amountMinor=8800000" 0
+expect "spending adds up" "$SPENT" $((BEFORE - 700000 + 502500 + 52000))
 expect "the vendor choice survived" "SELECT category FROM txn WHERE merchantKey='zebraholdings'" SHOPPING
 expect "ATM name" "SELECT merchant FROM txn WHERE type='WITHDRAWAL'" "ATM Moratuwa"
 expect "a code sent twice is one transfer" "SELECT count(*) FROM txn WHERE merchant='Online bank transfer'" 1
-expect "the deposit is money in" "SELECT lkrMinor FROM txn WHERE type='CREDIT'" 600000
+expect "the deposit is money in" "SELECT lkrMinor FROM txn WHERE type='CREDIT' AND NOT excluded" 600000
 expect "support numbers are cleaned from old names" "SELECT merchant||merchantKey FROM txn WHERE amountMinor=100000" "Some APPsomeapp"
-expect "one message is still unknown" "SELECT count(*) FROM review" 1
+expect "unknown wording waits for the user" "SELECT count(*) FROM review" 2
 expect "no rupee amount without a rate" "SELECT count(*) FROM txn WHERE currency='USD' AND lkrMinor IS NULL" 3
 shot 2-home-offline
 
@@ -147,7 +158,7 @@ adb shell input keyevent TAB; adb shell input text 5; adb shell input keyevent B
 tap "Add"; wait_for "added by you"
 expect "a payment added by hand is kept" "SELECT name||amountMinor||'-'||day FROM monthly" "Gym500000-5"
 adb shell input keyevent BACK; scroll_to "Rs 9,095 a month"
-tap Transactions; wait_for "PickMe"; shot 7-transactions
+tap Transactions; wait_for "PickMe"; wait_for "ComBank"; shot 7-transactions
 adb shell input swipe 500 1500 500 900 400; sleep 1
 tap Netflix; wait_for "Amount in USD"; shot 8-edit-foreign
 adb shell input swipe 500 1500 500 500 400; wait_for "Monthly payment"
@@ -212,7 +223,7 @@ tap Trends; wait_for "Average Rs"; wait_for "Eating out up Rs"; wait_for "mostly
 adb shell input swipe 500 1700 500 700 400; shot 20-trends-lower
 for _ in 1 2 3; do adb shell input swipe 500 600 500 1800 150; done; sleep 2; tap Groceries; sleep 1; shot 21-trends-category
 
-tap Settings; wait_for "Starts on day"; shot 9-settings
+tap Settings; scroll_to "See all supported banks"; tap "See all supported banks"; sleep 1; shot 9-banks; for _ in 1 2; do adb shell input swipe 500 600 500 1800 150; done; sleep 1
 tap "Starts on day"; adb shell input keyevent MOVE_END; adb shell input keyevent DEL; adb shell input text 25; sleep 1; shot 16-start-day
 adb shell cat /data/data/$APP/shared_prefs/wally.xml | grep -q 'name="startDay" value="25"'; echo "ok: the month starts on the 25th"
 adb shell input keyevent BACK; sleep 1; tap Home; wait_for "Left to spend"; shot 17-home-payday

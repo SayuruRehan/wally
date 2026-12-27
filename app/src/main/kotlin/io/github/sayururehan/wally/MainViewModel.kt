@@ -118,7 +118,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         canNotify.value = Notifications.allowed(getApplication())
         viewModelScope.launch {
             if (smsAllowed.value) {
-                importing.value = settings.scannedTo == 0L
+                importing.value = repo.hasUnreadHistory()
                 try { repo.scanInbox() } finally { importing.value = false }
             }
             repo.retryReviews()

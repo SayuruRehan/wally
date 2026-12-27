@@ -82,6 +82,11 @@ class Settings(context: Context) {
         get() = sp.getLong("updateCheckedAt", 0)
         set(v) = sp.edit { putLong("updateCheckedAt", v) }
 
+    /** Banks whose old messages have been imported. Before version 0.5 there was only one. */
+    var banksRead: Set<String>
+        get() = sp.getStringSet("banksRead", null)?.toSet() ?: if (scannedTo > 0) setOf("Commercial Bank") else emptySet()
+        set(v) = sp.edit { putStringSet("banksRead", v) }
+
     /** Set if the user chose to use the app without SMS access. */
     var skippedSms: Boolean
         get() = sp.getBoolean("skippedSms", false)

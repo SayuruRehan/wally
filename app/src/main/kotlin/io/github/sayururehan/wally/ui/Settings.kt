@@ -41,7 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sayururehan.wally.BuildConfig
 import io.github.sayururehan.wally.MainViewModel
+import io.github.sayururehan.wally.core.Banks
 import io.github.sayururehan.wally.core.Period
+import io.github.sayururehan.wally.core.Support
 import io.github.sayururehan.wally.data.Prefs
 import io.github.sayururehan.wally.update.Release
 import io.github.sayururehan.wally.update.Updater
@@ -49,7 +51,7 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, prefs: Prefs, smsAllowed: Boolean) {
+fun SettingsScreen(vm: MainViewModel, prefs: Prefs, banks: Set<String>, smsAllowed: Boolean) {
     val context = LocalContext.current
     val update by vm.update.collectAsStateWithLifecycle()
     var refused by rememberSaveable { mutableStateOf(false) }
@@ -77,7 +79,7 @@ fun SettingsScreen(vm: MainViewModel, prefs: Prefs, smsAllowed: Boolean) {
             )
         }
         Section("Bank messages") {
-            if (smsAllowed) Text("Reading alerts from Commercial Bank.", color = muted)
+            if (smsAllowed) BankList(banks)
             else {
                 Text("Wally can't read your SMS, so nothing is added automatically.", color = muted)
                 if (refused) RestrictedHelp { openAppInfo(context) }
@@ -144,6 +146,21 @@ fun SettingsScreen(vm: MainViewModel, prefs: Prefs, smsAllowed: Boolean) {
             confirmButton = { TextButton({ restoring = null; vm.restore(file) }) { Text("Replace") } },
             dismissButton = { TextButton({ restoring = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** [found] holds the banks that have sent at least one message Wally could read. */
+@Composable
+private fun BankList(found: Set<String>) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    var open by rememberSaveable { mutableStateOf(false) }
+    Text(if (found.isEmpty()) "No bank messages found yet." else "Found on this phone: ${found.map(Banks::shortName).sorted().joinToString()}.", color = muted)
+    if (!open) TextButton({ open = true }) { Text("See all supported banks") }
+    else {
+        fun names(s: Support) = Banks.all.filter { it.support == s }.joinToString { it.bankName }
+        Text("Reads messages from ${names(Support.TESTED)}.", color = muted)
+        Text("Should read, but needs more testing: ${names(Support.EXPECTED)}. Check the amounts, and tell us on GitHub if something is wrong.", color = muted)
+        Text("Can't read yet: ${names(Support.REVIEW_ONLY)}. Their payments wait on Home for you to add.", color = muted)
     }
 }
 

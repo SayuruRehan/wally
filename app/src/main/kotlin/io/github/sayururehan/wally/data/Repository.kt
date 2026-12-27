@@ -7,11 +7,13 @@ import android.provider.Telephony.Sms
 import androidx.room.withTransaction
 import io.github.sayururehan.wally.core.Alert
 import io.github.sayururehan.wally.core.Alerts
+import io.github.sayururehan.wally.core.BankParser
 import io.github.sayururehan.wally.core.Banks
 import io.github.sayururehan.wally.core.Budgets
 import io.github.sayururehan.wally.core.Category
 import io.github.sayururehan.wally.core.LimitUse
 import io.github.sayururehan.wally.core.Limits
+import io.github.sayururehan.wally.core.Matching
 import io.github.sayururehan.wally.core.Merchant
 import io.github.sayururehan.wally.core.Merchants
 import io.github.sayururehan.wally.core.Monthly
@@ -74,6 +76,8 @@ class Repository(private val context: Context, private val db: WallyDb, private 
      * network delivered twice has the same sending time, so it stays one entry.
      */
     private suspend fun storeRepeats(sender: String, body: String, sentTimes: List<Long>) {
+        // With a balance in the text, a real second payment would read differently. So this is the same one sent again.
+        if (balance.containsMatchIn(body)) return
         val bank = Banks.forSender(sender) ?: return
         val txn = (bank.parse(body) as? ParseResult.Transaction)?.txn ?: return
         val hash = fingerprint(sender, body)
@@ -89,18 +93,33 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         }
     }
 
-    /**
-     * Saves a parsed message, unless it is a transfer that is already here. One transfer can bring
-     * several messages: an approval code, the code again if it was resent, and maybe a debit notice.
-     */
+    /** Saves a parsed message, unless it is about something already here. See [Matching]. */
     private suspend fun record(p: ParsedTxn, bank: String, sentAt: Long) {
         val t = toTxn(p, bank, sentAt)
-        if (t.type == TxnType.TRANSFER_OUT) {
-            val window = if (p.beforeApproval) RESENT_CODE_MS else DEBIT_NOTICE_MS
-            val near = dao.transfers(t.amountMinor, t.currency, t.occurredAt - window, t.occurredAt + window)
-            if (near.any { p.beforeApproval || it.merchantKey == ONLINE_TRANSFER_KEY }) return
+        val near = dao.between(t.occurredAt - Matching.WINDOW_MS, t.occurredAt + Matching.WINDOW_MS)
+        when (val match = Matching.check(t, p.beforeApproval, near)) {
+            Matching.Result.New -> dao.insert(t)
+            Matching.Result.Known -> Unit
+            is Matching.Result.Same -> {
+                val old = match.old
+                val named = if (old.merchantKey == ONLINE_TRANSFER_KEY) t else old
+                // Keep a name or category the user has already typed in.
+                val untouched = old.merchantKey != ONLINE_TRANSFER_KEY || old.merchant == Merchants.ONLINE_TRANSFER
+                val amount = maxOf(old.amountMinor, t.amountMinor) // The larger one includes the bank's fee.
+                dao.update(
+                    old.copy(
+                        type = named.type, merchantKey = named.merchantKey, account = old.account ?: t.account,
+                        merchant = if (untouched) named.merchant else old.merchant, category = if (untouched) named.category else old.category,
+                        amountMinor = amount, lkrMinor = if (old.currency == "LKR") amount else old.lkrMinor,
+                    ),
+                )
+            }
+            is Matching.Result.OwnTransfer -> {
+                val other = match.other
+                dao.update(other.copy(excluded = true, note = other.note.ifEmpty { OWN_TRANSFER }))
+                dao.insert(t.copy(excluded = true, note = OWN_TRANSFER))
+            }
         }
-        dao.insert(t)
     }
 
     private suspend fun toTxn(p: ParsedTxn, bank: String, sentAt: Long): Txn {
@@ -113,30 +132,46 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         )
     }
 
-    /** Reads bank messages that arrived since the last scan, or the whole inbox the first time. */
+    /** True if the next scan reads old messages, which can take a moment. */
+    fun hasUnreadHistory() = settings.scannedTo == 0L || Banks.all.any { it.bankName !in settings.banksRead }
+
+    /**
+     * Reads bank messages that arrived since the last scan. The first time, and for banks that an
+     * update has added, it reads the whole inbox.
+     */
     suspend fun scanInbox() = withContext(Dispatchers.IO) {
         if (!canReadSms()) return@withContext
-        // Look back a little further than needed, as duplicates are skipped anyway.
-        val since = (settings.scannedTo - 2 * DAY_MS).coerceAtLeast(0)
         var newest = settings.scannedTo
-        val senders = Banks.all.joinToString(" OR ") { "${Sms.ADDRESS} LIKE ?" }
-        val args = Banks.all.map { it.senderLike } + since.toString()
         val found = mutableListOf<Triple<String, String, Long>>()
         val sentTimes = mutableMapOf<Pair<String, String>, MutableList<Long>>()
-        context.contentResolver.query(
-            Sms.Inbox.CONTENT_URI, arrayOf(Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.DATE_SENT),
-            "($senders) AND ${Sms.DATE} >= ?", args.toTypedArray(), "${Sms.DATE} ASC",
-        )?.use { c ->
-            while (c.moveToNext()) {
-                val sender = c.getString(0) ?: continue
-                val body = c.getString(1) ?: continue
-                val arrived = c.getLong(2)
-                val sent = c.getLong(3).takeIf { it > 0 } ?: arrived
-                newest = maxOf(newest, arrived)
-                found += Triple(sender, body, sent)
-                if (c.getLong(3) > 0) sentTimes.getOrPut(sender to body) { mutableListOf() } += sent
+
+        fun read(banks: List<BankParser>, since: Long) {
+            val likes = banks.flatMap { it.senderLike }
+            if (likes.isEmpty()) return
+            context.contentResolver.query(
+                Sms.Inbox.CONTENT_URI, arrayOf(Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.DATE_SENT),
+                "(${likes.joinToString(" OR ") { "${Sms.ADDRESS} LIKE ?" }}) AND ${Sms.DATE} >= ?",
+                (likes + since.toString()).toTypedArray(), "${Sms.DATE} ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val sender = c.getString(0) ?: continue
+                    val body = c.getString(1) ?: continue
+                    val arrived = c.getLong(2)
+                    val sent = c.getLong(3).takeIf { it > 0 } ?: arrived
+                    newest = maxOf(newest, arrived)
+                    found += Triple(sender, body, sent)
+                    if (c.getLong(3) > 0) sentTimes.getOrPut(sender to body) { mutableListOf() } += sent
+                }
             }
         }
+
+        val (known, added) = Banks.all.partition { settings.scannedTo > 0 && it.bankName in settings.banksRead }
+        // Look back a little further than needed, as duplicates are skipped anyway.
+        read(known, (settings.scannedTo - 2 * DAY_MS).coerceAtLeast(0))
+        read(added, 0)
+        // In time order across banks, so that two sides of one transfer find each other.
+        found.sortBy { it.third }
+
         writing.withLock {
             db.withTransaction {
                 found.forEach { (s, b, t) -> store(s, b, t) }
@@ -144,6 +179,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
             }
         }
         settings.scannedTo = newest
+        settings.banksRead = Banks.all.map { it.bankName }.toSet()
     }
 
     /** Tries waiting messages again, because an update may have taught the parser their format. */
@@ -298,8 +334,8 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     private companion object {
         const val SAME_MESSAGE_MS = 2 * 60_000L
         const val DAY_MS = 86_400_000L
-        const val RESENT_CODE_MS = 10 * 60_000L
-        const val DEBIT_NOTICE_MS = 30 * 60_000L
+        const val OWN_TRANSFER = "Between your own accounts"
+        val balance = Regex("""(?:\b|_)bal(?:ance)?\b""", RegexOption.IGNORE_CASE)
         val ONLINE_TRANSFER_KEY = Merchant.keyOf(Merchants.ONLINE_TRANSFER)
     }
 }

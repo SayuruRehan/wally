@@ -33,16 +33,22 @@ sealed interface ParseResult {
     data object Unrecognised : ParseResult
 }
 
-interface BankParser {
-    val bankName: String
-    /** SQL LIKE pattern that narrows the inbox query. [handles] has the final say. */
-    val senderLike: String
-    fun handles(sender: String): Boolean
-    fun parse(body: String): ParseResult
+/** How sure we are of a bank's message formats. */
+enum class Support {
+    /** Written from real messages. */
+    TESTED,
+    /** Written from descriptions of the messages. */
+    EXPECTED,
+    /** No format known yet. Messages wait for the user in Review. */
+    REVIEW_ONLY,
 }
 
-/** To support another bank, implement [BankParser] and add it here. */
-object Banks {
-    val all: List<BankParser> = listOf(ComBankParser)
-    fun forSender(sender: String): BankParser? = all.firstOrNull { it.handles(sender) }
+interface BankParser {
+    val bankName: String
+    val shortName: String
+    val support: Support
+    /** SQL LIKE patterns that narrow the inbox query. [handles] has the final say. */
+    val senderLike: List<String>
+    fun handles(sender: String): Boolean
+    fun parse(body: String): ParseResult
 }

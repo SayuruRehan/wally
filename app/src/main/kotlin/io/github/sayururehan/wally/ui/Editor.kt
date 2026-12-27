@@ -76,8 +76,8 @@ fun Editor(editing: Editing, isMonthly: Boolean, onClose: () -> Unit, onSave: (T
     var note by rememberSaveable { mutableStateOf(old?.note.orEmpty()) }
     var excluded by rememberSaveable { mutableStateOf(old?.excluded ?: false) }
     var forVendor by rememberSaveable {
-        // Online transfers all share one name, so a choice for one rarely fits the rest.
-        mutableStateOf(old?.merchantKey != Merchant.keyOf(Merchants.ONLINE_TRANSFER))
+        // Names like "Online bank transfer" cover many payees, so a choice for one rarely fits the rest.
+        mutableStateOf(old == null || !Merchants.isCatchAll(old.merchantKey))
     }
     var at by rememberSaveable { mutableLongStateOf(old?.occurredAt ?: editing.review?.sentAt ?: System.currentTimeMillis()) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
