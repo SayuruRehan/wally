@@ -87,6 +87,9 @@ D() { TZ=Asia/Colombo date -d "$1 days ago" +%d/%m/%y; }
   sms 9 "ComBank Digital-Transfer to Other Banks LKR 25,000.00 attempted. Please use code 000003 to approve. Do NOT share this number with anyone."
   sms 8 "Card **8812 credited with LKR 25,000.00"
   for M in 20 50; do FROM=PeoplesBank sms $M "Fund transfer  Successful. LKR 15,000.00 to SAMPATH CREDIT CARD Account ****4411 on $(TZ=Asia/Colombo date -d "$M days ago" +%F) 08:59:09. Call 1961"; done
+  # Transfers whose message doesn't say who was paid: a rent, and two to a friend.
+  for M in 3 33 63; do sms $M "ComBank Digital-Transfer to Other Banks LKR 45,000.00 attempted. Please use code 0001$M to approve. Do NOT share this number with anyone."; done
+  for M in 7 37; do sms $M "ComBank Digital-Transfer to Other Banks LKR 2,000.00 attempted. Please use code 0002$M to approve. Do NOT share this number with anyone."; done
   FROM=BOC sms 4 "Online Transfer Credit Rs 7,000.00 To A/C No XXXXXXXXXX321. Balance available Rs 9,000.00 - Thank you for banking with BOC"
   FROM=BOCONLINE sms 4 "425401 is the one-time password (OTP) to your online payment LKR 88,000.00 from BOC Card 2462 at SOME SHOP"
   FROM=HNB sms 10 "HNB SMS ALERT: PURCHASE, Debit account:0111***4833,Location:LANKA FILLING STATION, LK,Amount(Approx.):520.00 LKR,Av.Bal:945.00 LKR,Date:$(TZ=Asia/Colombo date -d '10 days ago' +%d.%m.%y),Time:08:37, Hot Line:1"
@@ -100,7 +103,7 @@ SMSDB=/data/user/0/com.android.providers.telephony/databases/mmssms.db
 adb shell content query --uri content://sms/inbox --projection _id || true # Makes Android create the database.
 adb shell "sqlite3 $SMSDB < /data/local/tmp/seed.sql"
 N=$(adb shell "sqlite3 $SMSDB 'SELECT count(*) FROM sms WHERE type=1'" | tr -d '\r')
-echo "Messages in the inbox: $N"; test "$N" = 30
+echo "Messages in the inbox: $N"; test "$N" = 35
 adb shell content query --uri content://sms/inbox --projection address:date | tail -2
 
 # What the app itself has stored.
@@ -118,11 +121,11 @@ wait_for "Allow SMS access"; shot 1-welcome-old
 adb shell pm grant $APP android.permission.READ_SMS
 adb shell pm grant $APP android.permission.RECEIVE_SMS
 adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity
-wait_for "2 bank messages need a look"
+wait_for "Netflix costs more now"
 tap Transactions; wait_for "Uber Eats"
 expect "the one-time code wasn't recorded" "SELECT count(*) FROM txn WHERE amountMinor=7700000" 0
-adb shell input swipe 500 1700 500 700 400; sleep 1
-tap "Zebra Holdings"; wait_for "Leave out of my spending"; tap "Shopping"; wait_for "Do this for every"
+scroll_to "Zebra Holdings"
+tap "Zebra Holdings"; wait_for "Vendor"; tap "Shopping"; wait_for "Do this for every"
 tap "Save"; sleep 1
 expect "a vendor choice is saved" "SELECT category FROM vendor_rule WHERE merchantKey='zebraholdings'" SHOPPING
 SUMS="SELECT count(*)||' '||sum(amountMinor)||' '||sum(coalesce(lkrMinor,0))||' '||group_concat(DISTINCT category) FROM (SELECT * FROM txn ORDER BY category)"
@@ -147,6 +150,7 @@ expect "support numbers are cleaned from old names" "SELECT merchant||merchantKe
 expect "unknown wording waits for the user" "SELECT count(*) FROM review" 2
 expect "no rupee amount without a rate" "SELECT count(*) FROM txn WHERE currency='USD' AND lkrMinor IS NULL" 3
 shot 2-home-offline
+if screen | grep -qF "Your summary for"; then PICK=head tap "Not now"; fi # At the start of a month.
 tap "$(date +%B\ %Y)"; wait_for "Month"; shot 49-months; adb shell input keyevent BACK; sleep 1
 
 echo "== Credit card bills"
@@ -168,7 +172,7 @@ wait_for "Netflix costs more now"; wait_for "USD 11.99 this time, up from USD 9.
 tap "Open payment"; wait_for "Amount in USD"; adb shell input keyevent BACK; sleep 1
 tap "It's fine"; sleep 1
 if screen | grep -qF "costs more now"; then echo "::error::The alert is still there"; exit 1; fi; echo "ok: an alert can be dismissed"
-if screen | grep -qF "more to check"; then tap "more to check"; fi; scroll_to "Hear about unusual payments"; tap "Not now"
+if screen | grep -qF "more to check"; then tap "more to check"; fi; scroll_to "Hear about bills and unusual payments"; tap "Not now"
 scroll_to "Next: Netflix"
 tap "Next: Netflix"
 wait_for "Add payment"; wait_for "Netflix"; shot 5-monthly
@@ -178,13 +182,13 @@ adb shell input keyevent TAB; adb shell input text 5; adb shell input keyevent B
 tap "Add"; wait_for "added by you"
 expect "a payment added by hand is kept" "SELECT name||amountMinor||'-'||day FROM monthly" "Gym500000-5"
 adb shell input keyevent BACK; scroll_to "Rs 9,095 a month"
-tap Transactions; wait_for "PickMe"; wait_for "ComBank"; shot 7-transactions
+tap Transactions; wait_for "PickMe"; wait_for "ComBank transfers show up later"; shot 50-transactions-note; tap "Got it"; shot 7-transactions
 tap "Select"; tap "PickMe"; tap "Keells"; wait_for "2 selected"; shot 24-selecting; tap "Change category"; wait_for "Move 2 payments to"; shot 25-move; tap "Travel"; sleep 1
 expect "two payments moved at once" "SELECT count(*) FROM txn WHERE category='TRAVEL'" 2
 tap "Undo"; sleep 1; expect "and back" "SELECT count(*) FROM txn WHERE category='TRAVEL'" 0
 tap "All categories"; wait_for "Select all"; tap "Clear"; tap "Eating out"; PICK=head tap "Transport"; shot 26-filter; tap "Done"; wait_for "Eating out and Transport"; shot 27-filtered; gone "Keells"
 tap "Show all"; wait_for "Keells"
-adb shell input swipe 500 1500 500 900 400; sleep 1
+scroll_to "Netflix"
 tap Netflix; wait_for "Amount in USD"; shot 8-edit-foreign
 adb shell input swipe 500 1500 500 500 400; wait_for "Monthly payment"
 adb shell input keyevent BACK; sleep 1
@@ -228,6 +232,48 @@ expect "still two after another scan" "$LIVE" 2
 adb shell cmd statusbar collapse; adb shell input keyevent BACK; sleep 1; adb shell cmd statusbar collapse
 adb shell am start -W -n $APP/.MainActivity; sleep 2
 top; wait_for "Charged twice at Live Test Cafe?"; shot 18-double-charge
+
+echo "== Names for transfers"
+top; if screen | grep -qF "more to check"; then tap "more to check"; fi; scroll_to "transfers for?"; shot 51-names-card; tap "Name them"; wait_for "Add a name"; shot 52-names
+PICK=head tap "Add a name"; type_in "Paid to" Landlord; adb shell input keyevent BACK; sleep 1; tap "Bills"; tap "Also the 2 other"; shot 53-name-sheet; tap "Save"; wait_for "Saved 3 transfers as Landlord"
+expect "three transfers got a name at once" "SELECT count(*) FROM txn WHERE merchant='Landlord' AND category='BILLS'" 3
+tap "Undo"; sleep 1; expect "and back" "SELECT count(*) FROM txn WHERE merchant='Landlord'" 0
+PICK=head tap "Add a name"; type_in "Paid to" Landlord; adb shell input keyevent BACK; sleep 1; tap "Bills"; tap "Also the 2 other"; tap "Save"; sleep 1
+PICK=head tap "Add a name"; type_in "Paid to" Kamala; adb shell input keyevent BACK; sleep 1; tap "Save"; sleep 1; wait_for "Kamala"; shot 54-suggestion; PICK=head tap "Kamala"; sleep 1
+expect "a suggestion names the next one" "SELECT count(*) FROM txn WHERE merchant='Kamala'" 2
+adb shell input keyevent BACK; sleep 1; tap Home; top; scroll_to "a month"; tap "a month"; wait_for "Landlord"; echo "ok: a named monthly transfer is a bill"; shot 55-monthly-rent; adb shell input keyevent BACK; sleep 1
+
+echo "== Messages that Android held back"
+notes() { adb shell dumpsys notification --noredact | grep -A60 "pkg=$APP" | grep -E 'android.(title|text)='; }
+late() { { sms 0 "ComBank Digital-Transfer to Other Banks LKR $1 attempted. Please use code 000$2 to approve. Do NOT share this number with anyone."; } > out/late.sql; adb push out/late.sql /data/local/tmp/late.sql >/dev/null; adb shell "sqlite3 $SMSDB < /data/local/tmp/late.sql"; }
+check_now() { adb shell cmd jobscheduler run -f $APP 1; sleep 8; }
+adb shell dumpsys jobscheduler | grep -q "$APP/.sms.InboxCheck"; echo "ok: regular checks are planned"
+adb shell input keyevent HOME; sleep 2; adb shell "kill -9 \$(pidof $APP)"; sleep 1
+late 3,210.00 301; check_now # No broadcast, as after the three hours.
+expect "found while Wally is closed" "SELECT count(*) FROM txn WHERE amountMinor=321000" 1
+check_now; expect "and only once" "SELECT count(*) FROM txn WHERE amountMinor=321000" 1
+adb shell am start -W -n $APP/.MainActivity; sleep 5; tap Transactions; late 4,321.00 302
+wait_for "4,321.00" || true; for _ in $(seq 8); do if screen | grep -qF "4,321.00"; then break; fi; sleep 5; done
+wait_for "4,321.00"; expect "found while Wally is open" "SELECT count(*) FROM txn WHERE amountMinor=432100" 1
+
+echo "== Bills nearly due, and the summary of a month"
+ZONE=$(adb shell getprop persist.sys.timezone | tr -d '\r'); H=$((10#$(date -u +%H))) # Wally is quiet at night, so make it noon.
+adb shell am force-stop $APP; adb shell cmd alarm set-timezone "Etc/GMT$([ $H -ge 12 ] && echo "+$((H - 12))" || echo "-$((12 - H))")"; sleep 2; adb shell date
+db "UPDATE monthly SET day=$(adb shell "date -d @\$((\$(date +%s) + 86400)) +%d" | tr -d '\r' | sed 's/^0//') WHERE name='Gym'"
+DAY=$(adb shell date +%d | tr -d '\r' | sed 's/^0//')
+adb shell "sed -i 's/name=\"startDay\" value=\"1\"/name=\"startDay\" value=\"$DAY\"/' /data/data/$APP/shared_prefs/wally.xml"
+adb shell cat /data/data/$APP/shared_prefs/wally.xml | grep -q startDay || adb shell "sed -i 's#</map>#<int name=\"startDay\" value=\"$DAY\" /></map>#' /data/data/$APP/shared_prefs/wally.xml"
+adb shell am start -W -n $APP/.MainActivity; sleep 3; adb shell input keyevent HOME; sleep 2; check_now
+notes | tee out/news.txt; grep -q "Gym is due tomorrow" out/news.txt || fail "No bill reminder"; grep -q "Your summary for" out/news.txt || fail "No summary notification"
+adb shell cmd statusbar expand-notifications; shot 56-news; adb shell cmd statusbar collapse; sleep 1
+adb shell am start -W -n $APP/.MainActivity; sleep 3; tap Home; top; wait_for "Your summary for"; shot 57-summary-card; tap "See it"; wait_for "You spent"; shot 58-summary; adb shell input swipe 500 1900 500 500 300; shot 59-summary-lower; adb shell input keyevent BACK; sleep 1; gone "Your summary for"
+adb shell cmd notification cancel_all 2>/dev/null || true; check_now; test "$(notes | grep -c 'Gym is due')" -le 1; echo "ok: said once"
+adb shell am force-stop $APP; adb shell cmd alarm set-timezone "$ZONE"; adb shell "sed -i 's/name=\"startDay\" value=\"$DAY\"/name=\"startDay\" value=\"1\"/' /data/data/$APP/shared_prefs/wally.xml"
+
+echo "== Widget"
+adb shell am start -W -n $APP/.MainActivity; sleep 3; tap Settings; scroll_to "Add a widget"; tap "Add a widget"; sleep 3; shot 60-add-widget
+for L in "Add to home screen" "ADD TO HOME SCREEN" "Add automatically" "ADD AUTOMATICALLY"; do if screen | grep -qF "$L"; then tap "$L"; break; fi; done; sleep 2
+adb shell input keyevent HOME; wait_for "Left to spend"; shot 61-widget; tap "Add expense"; wait_for "Amount in rupees"; echo "ok: the widget shows the budget and adds an expense"; adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1
 
 echo "== Trends"
 adb shell am force-stop $APP
@@ -313,6 +359,7 @@ top; shot 48-settings-locked; prefs | grep -q 'name="lock" value="true"' || fail
 adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity; sleep 4; adb shell input keyevent BACK; sleep 2 # Closes the keyboard.
 if ! screen | grep -qF "Wally is locked"; then adb shell input keyevent BACK; sleep 2; fi
 wait_for "Wally is locked"; gone "Settings"; gone "Rs "; shot 45-locked
+adb shell input keyevent HOME; sleep 2; if ! screen | grep -qF "Locked"; then adb shell input swipe 900 1000 100 1000 200; fi; wait_for "Locked"; gone "Left to spend"; echo "ok: the widget hides the amounts too"; shot 62-widget-locked; adb shell am start -W -n $APP/.MainActivity; sleep 3; adb shell input keyevent BACK; sleep 2; if ! screen | grep -qF "Wally is locked"; then adb shell input keyevent BACK; sleep 2; fi
 tap "Unlock"; sleep 3; adb shell input text 9999; adb shell input keyevent ENTER; sleep 3; gone "Transactions"; adb shell input text 1234; adb shell input keyevent ENTER; sleep 3; wait_for "Transactions"; echo "ok: only the right PIN opens it"
 adb shell input keyevent HOME; sleep 2; adb shell am start -W -n $APP/.MainActivity; sleep 2; wait_for "Transactions"; echo "ok: a short trip doesn't lock it"
 adb shell locksettings clear --old 1234; adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity; sleep 3; wait_for "Transactions"; echo "ok: without a screen lock nobody is shut out"

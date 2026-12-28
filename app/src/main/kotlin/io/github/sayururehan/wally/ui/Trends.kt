@@ -141,7 +141,7 @@ fun TrendsScreen(vm: MainViewModel, ui: UiState, onOpen: (Filter) -> Unit) {
 
 /** The category and how much it moved on one line, the reason below it. */
 @Composable
-private fun ChangeRow(c: Change, onClick: () -> Unit) = Row(
+fun ChangeRow(c: Change, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(16.dp),
 ) {
     val info = LocalCategories.current.info(c.category)

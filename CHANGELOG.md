@@ -2,6 +2,14 @@
 
 The top section is shown in the app when it offers the update.
 
+## 0.7.0
+
+- Delayed ComBank transfers now appear by themselves. Android can hide messages with an approval code for about 3 hours, so Wally checks again every 15 minutes, and every minute while it's open.
+- Name your transfers: say who they were for, and Wally suggests the same names next time.
+- A summary when your month is over: what you spent and saved, what went up or down, and your biggest payments.
+- A reminder up to 2 days before a bill is due. Named transfers that repeat every month, such as rent, count as bills too.
+- A home screen widget with what's left to spend and a button to add an expense. Add it from Settings.
+
 ## 0.6.0
 
 - A new look, easier to read and use, with a light or dark theme you can choose in Settings.

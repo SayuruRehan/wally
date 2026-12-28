@@ -9,8 +9,11 @@ A private expense tracker for Android, made for Sri Lanka. Wally reads the SMS a
 - **Shows trends.** See 12 months at a glance, for any mix of categories, and which vendor is behind a change.
 - **Points out odd payments.** Possible double charges, price rises and unusually large payments.
 - **Doesn't count card bills twice.** Wally spots credit card bills and asks once whether to leave them out.
+- **Names your transfers.** The bank doesn't always say who you paid. Say it once, and Wally suggests the same names next time.
+- **Sums up each month.** What you spent and saved, what changed, and your biggest payments.
 - **Finds monthly payments.** Subscriptions and regular bills are listed for you, and you can add your own.
 - **Converts foreign payments.** Estimated in rupees at the rate on the day you paid.
+- **Reminds you.** Before a bill is due, and when a category gets close to its limit. A widget shows what's left to spend.
 - **Locks and backs up.** Open it with your fingerprint. Backups are encrypted with your password, and can run every week.
 - **Updates itself.** New releases install over the old version and keep your data.
 
@@ -20,6 +23,7 @@ A private expense tracker for Android, made for Sri Lanka. Wally reads the SMS a
   <img src="docs/screenshots/trends.jpg" width="240" alt="Trends screen with 12 months of spending for two chosen categories">
   <img src="docs/screenshots/budget.jpg" width="240" alt="Budget screen with income, saving goal and limits per category">
   <img src="docs/screenshots/monthly.jpg" width="240" alt="Monthly payments, with the next date for each">
+  <img src="docs/screenshots/summary.jpg" width="240" alt="Summary of a month, with what went up and down">
   <img src="docs/screenshots/dark.jpg" width="240" alt="Home screen in the dark theme">
 </p>
 

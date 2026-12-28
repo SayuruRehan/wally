@@ -23,8 +23,10 @@ import io.github.sayururehan.wally.core.Monthly
 import io.github.sayururehan.wally.core.MonthlyPayment
 import io.github.sayururehan.wally.core.MonthSummary
 import io.github.sayururehan.wally.core.Period
+import io.github.sayururehan.wally.core.Recaps
 import io.github.sayururehan.wally.core.SealedFile
 import io.github.sayururehan.wally.core.Spending
+import io.github.sayururehan.wally.core.Transfers
 import io.github.sayururehan.wally.core.TrendMonth
 import io.github.sayururehan.wally.core.Trends
 import io.github.sayururehan.wally.core.TxnType
@@ -37,6 +39,7 @@ import io.github.sayururehan.wally.data.LeaveOut
 import io.github.sayururehan.wally.data.MonthlyEntry
 import io.github.sayururehan.wally.data.Prefs
 import io.github.sayururehan.wally.data.Review
+import io.github.sayururehan.wally.data.Seen
 import io.github.sayururehan.wally.data.Theme
 import io.github.sayururehan.wally.data.Txn
 import io.github.sayururehan.wally.update.Release
@@ -93,6 +96,11 @@ data class UiState(
     val categories: Categories,
     /** Payments that may be credit card bills, for the user to decide on. */
     val cardBills: List<CardBill<Txn>>,
+    /** Transfers that nobody has said the payee of, newest first. */
+    val unnamed: List<Txn>,
+    /** A month that has just ended and whose summary the user hasn't seen. */
+    val news: Period?,
+    val seen: Seen,
 )
 
 data class Plan(val incomes: List<Income>, val goals: List<Goal>, val limits: List<CategoryLimit>)
@@ -135,17 +143,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun returned() { if (leftAt > 0 && prefs.value.lock && SystemClock.elapsedRealtime() - leftAt > 60_000) locked.value = true }
 
     private class Choices(
-        val monthly: List<MonthlyEntry>, val plan: Plan, val dismissed: Set<String>, val categories: List<CategoryRow>, val leaveOuts: List<LeaveOut>,
+        val monthly: List<MonthlyEntry>, val plan: Plan, val away: Pair<Set<String>, Seen>, val categories: List<CategoryRow>, val leaveOuts: List<LeaveOut>,
     )
     private val plan = combine(repo.incomes, repo.goals, repo.limits, ::Plan)
 
-    val state = combine(repo.txns, repo.reviews, settings.prefs, month, combine(repo.monthly, plan, settings.dismissed, repo.categories, repo.leaveOuts, ::Choices)) { txns, reviews, prefs, m, choices ->
+    val state = combine(repo.txns, repo.reviews, settings.prefs, month, combine(repo.monthly, plan, combine(settings.dismissed, settings.seen, ::Pair), repo.categories, repo.leaveOuts, ::Choices)) { txns, reviews, prefs, m, choices ->
         val plan = choices.plan
+        val (dismissed, seen) = choices.away
         val today = LocalDate.now()
         val current = Period.of(today, prefs.startDay)
         val shown = m?.let { Period(it, prefs.startDay) } ?: current
         val summary = Spending.summarise(txns, shown, today, zone, prefs.countCash)
         val monthly = Monthly.list(txns, choices.monthly, today, zone)
+        val trends = Trends.months(txns, current, zone, prefs.countCash)
         UiState(
             txns, reviews, summary,
             first = txns.lastOrNull()?.let { Period.of(dayOf(it.occurredAt), prefs.startDay) } ?: current,
@@ -155,10 +165,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             plan = plan,
             history = Budgets.history(txns, current, zone, prefs.countCash, plan.incomes, plan.goals),
             usual = Limits.usual(txns, current, zone, prefs.countCash),
-            alerts = if (prefs.paymentAlerts) Alerts.find(txns, monthly, System.currentTimeMillis()).filter { it.id !in choices.dismissed } else emptyList(),
-            trends = Trends.months(txns, current, zone, prefs.countCash),
+            alerts = if (prefs.paymentAlerts) Alerts.find(txns, monthly, System.currentTimeMillis()).filter { it.id !in dismissed } else emptyList(),
+            trends = trends,
             categories = Categories(choices.categories),
             cardBills = CardBills.find(txns, choices.leaveOuts.map { it.key }.toSet()),
+            unnamed = Transfers.unnamed(txns),
+            news = Recaps.ready(current, today) { p -> trends.any { it.period == p && it.total > 0 } }?.takeIf { it.start.toString() != seen.recap },
+            seen = seen,
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -180,6 +193,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val due = System.currentTimeMillis() - settings.updateCheckedAt > 86_400_000L
         if (settings.prefs.value.checkUpdates && due) checkForUpdate(quiet = true)
+    }
+
+    /** Runs every minute while Wally is on the screen. */
+    fun checkInbox() = viewModelScope.launch {
+        if (!smsAllowed.value) return@launch
+        repo.scanInbox()
+        wally.limitAlerts.check(notify = false)
+        wally.paymentAlerts.check(notify = false)
+    }
+
+    /** Where a notification or the widget wants to go. The app clears it on arrival. */
+    val opening = MutableStateFlow<Open?>(null)
+    fun open(i: Intent) { Open.entries.firstOrNull { it.action == i.action }?.let { opening.value = it } }
+
+    fun sawSummary(p: Period) = settings.saveSeen(settings.seen.value.copy(recap = p.start.toString()))
+    fun skipNames() = settings.saveSeen(settings.seen.value.copy(namesUpTo = System.currentTimeMillis()))
+    fun sawDelayNote() = settings.saveSeen(settings.seen.value.copy(delayNote = true))
+
+    fun name(t: List<Txn>, name: String, c: Category) = viewModelScope.launch {
+        val before = repo.name(t, name.trim(), c)
+        say(if (before.size == 1) "Saved as ${name.trim()}" else "Saved ${before.size} transfers as ${name.trim()}") { repo.unname(before) }
+        wally.limitAlerts.check(notify = false)
     }
 
     fun show(p: Period) { month.value = p.month.takeIf { p != state.value?.current } }
@@ -208,7 +243,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun save(t: Txn, forVendor: Boolean, monthly: Boolean?, resolves: Review?) = viewModelScope.launch {
         repo.save(t, forVendor, resolves)
         if (monthly != null) repo.saveMonthly(
-            MonthlyEntry(t.merchantKey, t.merchant, t.category, t.currency, t.amountMinor, dayOf(t.occurredAt).dayOfMonth, hidden = !monthly),
+            MonthlyEntry(Transfers.payeeKey(t) ?: t.merchantKey, t.merchant, t.category, t.currency, t.amountMinor, dayOf(t.occurredAt).dayOfMonth, hidden = !monthly),
         )
         repo.convertForeign()
     }

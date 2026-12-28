@@ -27,9 +27,7 @@ class SmsReceiver : BroadcastReceiver() {
                     delay(4_000) // Gives the messaging app time to store it.
                     wally.repository.scanInbox()
                 }
-                wally.limitAlerts.check(notify = true)
-                wally.paymentAlerts.check(notify = true)
-                wally.backupFiles.saveWeekly()
+                wally.catchUp(scan = false)
             } finally {
                 pending.finish()
             }

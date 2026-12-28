@@ -25,6 +25,19 @@ data class Prefs(
     val theme: Theme,
     /** Ask for a fingerprint, face or the phone's PIN before showing anything. */
     val lock: Boolean,
+    /** Say when a monthly payment is nearly due. */
+    val billReminders: Boolean,
+    /** Say when a month is over and its summary is ready. */
+    val monthSummary: Boolean,
+)
+
+/** What the user has already looked at or waved away on Home and Transactions. */
+data class Seen(
+    /** The first day of the last month whose summary was opened or dismissed. */
+    val recap: String?,
+    /** Home doesn't ask about nameless transfers up to this time. */
+    val namesUpTo: Long,
+    val delayNote: Boolean,
 )
 
 /** How backups are set up, and how the last one went. */
@@ -46,6 +59,7 @@ class Settings(context: Context) {
             sp.getBoolean("countCash", true), sp.getBoolean("checkUpdates", true), sp.getBoolean("convertForeign", true),
             sp.getString("bankCharge", null)?.toDoubleOrNull() ?: Rates.DEFAULT_CHARGE, sp.getInt("startDay", 1), sp.getBoolean("paymentAlerts", true),
             Theme.entries.firstOrNull { it.name == sp.getString("theme", null) } ?: Theme.SYSTEM, sp.getBoolean("lock", false),
+            sp.getBoolean("billReminders", true), sp.getBoolean("monthSummary", true),
         ),
     )
     val prefs: StateFlow<Prefs> = state
@@ -56,6 +70,7 @@ class Settings(context: Context) {
             putBoolean("convertForeign", p.convertForeign); putString("bankCharge", p.bankCharge.toString())
             putInt("startDay", p.startDay); putBoolean("paymentAlerts", p.paymentAlerts)
             putString("theme", p.theme.name); putBoolean("lock", p.lock)
+            putBoolean("billReminders", p.billReminders); putBoolean("monthSummary", p.monthSummary)
         }
         state.value = p
     }
@@ -77,6 +92,22 @@ class Settings(context: Context) {
         }
         backupState.value = readBackup()
     }
+
+    private val seenState = MutableStateFlow(Seen(sp.getString("seenRecap", null), sp.getLong("namesUpTo", 0), sp.getBoolean("delayNote", false)))
+    val seen: StateFlow<Seen> = seenState
+    fun saveSeen(s: Seen) {
+        sp.edit { putString("seenRecap", s.recap); putLong("namesUpTo", s.namesUpTo); putBoolean("delayNote", s.delayNote) }
+        seenState.value = s
+    }
+
+    /** Bills the user has been reminded of, see Reminders.id. */
+    var toldBills: Set<String>
+        get() = sp.getStringSet("toldBills", null).orEmpty().toSet()
+        set(v) = sp.edit { putStringSet("toldBills", v) }
+    /** The first day of the last month whose summary was announced. */
+    var toldMonth: String?
+        get() = sp.getString("toldMonth", null)
+        set(v) = sp.edit { putString("toldMonth", v) }
 
     /** Arrival time of the newest inbox message already handled. Zero means import everything. */
     var scannedTo: Long

@@ -61,7 +61,7 @@ private val shortDay = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private const val TOP = 5
 
 @Composable
-fun HomeScreen(vm: MainViewModel, ui: UiState, onPage: (Page) -> Unit, onOpen: (Filter) -> Unit, onEdit: (Txn) -> Unit) {
+fun HomeScreen(vm: MainViewModel, ui: UiState, onPage: (Page) -> Unit, onSummary: (Period) -> Unit, onOpen: (Filter) -> Unit, onEdit: (Txn) -> Unit) {
     val s = ui.summary
     val importing by vm.importing.collectAsStateWithLifecycle()
     Column(
@@ -78,12 +78,13 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onPage: (Page) -> Unit, onOpen: (
             comparison(s)?.let { Note(it) }
             if (ui.budget != null) Note(savedText(ui.budget))
             else if (s.moneyInMinor > 0) Note("${rs(s.moneyInMinor)} came in")
+            if (s.period != ui.current && s.spentMinor > 0) QuietButton("See the summary", Modifier.padding(top = 8.dp)) { onSummary(s.period) }
         }
         if (importing) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Reading your past bank messages…")
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
-        ToCheck(vm, ui, onPage, onOpen, onEdit)
+        ToCheck(vm, ui, onPage, onSummary, onOpen, onEdit)
         if (ui.budget == null && ui.txns.isNotEmpty()) BudgetInvite { onPage(Page.BUDGET) }
         if (ui.txns.isEmpty()) Empty(
             R.drawable.ic_list, "No payments yet",
@@ -121,7 +122,7 @@ fun HomeScreen(vm: MainViewModel, ui: UiState, onPage: (Page) -> Unit, onOpen: (
 
 /** Everything that waits for the user, most pressing first. Shows two at a time so the figures stay in view. */
 @Composable
-private fun ToCheck(vm: MainViewModel, ui: UiState, onPage: (Page) -> Unit, onOpen: (Filter) -> Unit, onEdit: (Txn) -> Unit) {
+private fun ToCheck(vm: MainViewModel, ui: UiState, onPage: (Page) -> Unit, onSummary: (Period) -> Unit, onOpen: (Filter) -> Unit, onEdit: (Txn) -> Unit) {
     val update by vm.update.collectAsStateWithLifecycle()
     val backup by vm.backup.collectAsStateWithLifecycle()
     val canNotify by vm.canNotify.collectAsStateWithLifecycle()
@@ -132,6 +133,12 @@ private fun ToCheck(vm: MainViewModel, ui: UiState, onPage: (Page) -> Unit, onOp
 
     val cards = buildList<@Composable () -> Unit> {
         update?.let { add { UpdateCard(vm, it) } }
+        ui.news?.let { p ->
+            add { ActionCard(R.drawable.ic_trends, "Your summary for ${p.label}", "See what you spent, what changed and your biggest payments.") {
+                LinkButton("Not now") { vm.sawSummary(p) }
+                LinkButton("See it") { onSummary(p) }
+            } }
+        }
         if (backup.failed) add {
             ActionCard(R.drawable.ic_backup, "The weekly backup didn't work", "Wally couldn't save to the folder you chose. Tap to check it.", warn, onClick = { onPage(Page.BACKUP) })
         }
@@ -150,6 +157,16 @@ private fun ToCheck(vm: MainViewModel, ui: UiState, onPage: (Page) -> Unit, onOp
                 "Not in your total yet, because Wally couldn't read the wording.", warn, onClick = { onPage(Page.REVIEW) },
             )
         }
+        val nameless = ui.unnamed.count { it.occurredAt > ui.seen.namesUpTo }
+        if (nameless > 0) add {
+            ActionCard(
+                R.drawable.ic_transfers, if (nameless == 1) "Who was a transfer of ${rs(ui.unnamed.first().amountMinor)} for?" else "Who were $nameless transfers for?",
+                "The bank's message doesn't say. With a name, you can see where the money went.",
+            ) {
+                LinkButton("Not now", onClick = vm::skipNames)
+                LinkButton(if (nameless == 1) "Name it" else "Name them") { onPage(Page.NAMES) }
+            }
+        }
         if (s.missingLkr > 0) add {
             ActionCard(
                 R.drawable.ic_foreign, if (s.missingLkr == 1) "1 foreign payment has no rupee amount" else "${s.missingLkr} foreign payments have no rupee amount",
@@ -158,9 +175,9 @@ private fun ToCheck(vm: MainViewModel, ui: UiState, onPage: (Page) -> Unit, onOp
             )
         }
         // Asked once, and only when there is something to notify about.
-        if (!canNotify && !skippedNotifications && ui.txns.isNotEmpty() && ui.prefs.paymentAlerts) add {
+        if (!canNotify && !skippedNotifications && ui.txns.isNotEmpty() && (ui.prefs.paymentAlerts || ui.prefs.billReminders)) add {
             val ask = rememberLauncherForActivityResult(RequestPermission()) { vm.skipNotifications(); vm.refresh() }
-            ActionCard(R.drawable.ic_bell, "Hear about unusual payments", "Get a notification for a double charge, a price rise or an unusually large payment.") {
+            ActionCard(R.drawable.ic_bell, "Hear about bills and unusual payments", "Get a notification before a bill is due, and for a double charge, a price rise or a large payment.") {
                 LinkButton("Not now", onClick = vm::skipNotifications)
                 LinkButton("Allow") { ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
             }

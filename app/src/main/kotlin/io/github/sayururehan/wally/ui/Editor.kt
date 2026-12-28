@@ -47,6 +47,7 @@ import io.github.sayururehan.wally.core.Category
 import io.github.sayururehan.wally.core.Merchant
 import io.github.sayururehan.wally.core.Merchants
 import io.github.sayururehan.wally.core.Money
+import io.github.sayururehan.wally.core.Transfers
 import io.github.sayururehan.wally.core.TxnType
 import io.github.sayururehan.wally.data.Review
 import io.github.sayururehan.wally.data.Txn
@@ -61,7 +62,7 @@ import java.time.ZoneOffset
 fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave: (Txn, Boolean, Boolean?) -> Unit, onDelete: (Txn) -> Unit) {
     val names = ui.categories
     val fromBank = old?.bank != null
-    val isMonthly = old != null && ui.monthly.any { it.merchantKey == old.merchantKey }
+    val isMonthly = old != null && ui.monthly.any { it.merchantKey == Transfers.payeeKey(old) }
     val firstCategory = old?.category ?: Category.FOOD
     val oldRupees = old?.lkrMinor?.let(Money::plain).orEmpty()
     val oldAmount = old?.let { Money.plain(it.amountMinor) }.orEmpty()
@@ -149,7 +150,7 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
             )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(
-                    name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Vendor") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+                    name, { name = it }, Modifier.fillMaxWidth(), label = { Text(if (old?.type == TxnType.TRANSFER_OUT) "Paid to" else "Vendor") }, singleLine = true, shape = MaterialTheme.shapes.medium,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
                 )
                 // Places the user has paid before, most often first, so most entries need only an amount and a tap.
@@ -162,6 +163,13 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
                     if (offers.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         offers.forEach { (vendor, usual) -> Chip(vendor, false) { name = vendor; if (!categoryPicked) category = usual } }
                     }
+                }
+            }
+            if (old != null && Transfers.nameless(old)) {
+                // Until the user types, the field holds the bank's stand-in, which says nothing about the payee.
+                val offers = remember(ui.txns, name) { Transfers.suggest(old, ui.txns, if (name == old.merchant) "" else name) }.filter { !it.name.equals(name.trim(), true) }
+                if (offers.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    offers.forEach { p -> Chip(p.name, false) { name = p.name; if (!categoryPicked) category = p.category } }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -186,7 +194,7 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
             }
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Note (optional)") }, shape = MaterialTheme.shapes.medium)
             if (old != null) Panel(padding = RowsPadding, gap = 0.dp) {
-                if (old.type == TxnType.PURCHASE) Toggle("Monthly payment", "A subscription or a regular bill", monthly) { monthly = it }
+                if (old.type == TxnType.PURCHASE || (old.type == TxnType.TRANSFER_OUT && Transfers.payeeKey(old.copy(merchant = name)) != null)) Toggle("Monthly payment", "A subscription, rent or another regular bill", monthly) { monthly = it }
                 Toggle("Leave out of my spending", "Such as a card bill, or money moved to your own account", excluded) { excluded = it }
             }
             if (fromBank) Note(old!!.bank + old.account?.let { ", ending $it" }.orEmpty())

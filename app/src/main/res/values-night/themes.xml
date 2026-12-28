@@ -1,5 +1,11 @@
 <resources>
     <color name="surface">#101513</color>
+    <!-- For the widget. The rest of the app takes its colours from Theme.kt. -->
+    <color name="panel">#232C29</color>
+    <color name="ink">#E7ECEA</color>
+    <color name="muted">#AAB6B1</color>
+    <color name="accent">#7FD1C2</color>
+    <color name="on_accent">#04332C</color>
     <style name="Theme.Wally" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/surface</item>
     </style>

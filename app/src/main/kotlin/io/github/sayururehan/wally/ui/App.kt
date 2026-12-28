@@ -42,8 +42,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sayururehan.wally.Filter
 import io.github.sayururehan.wally.MainViewModel
+import io.github.sayururehan.wally.Open
 import io.github.sayururehan.wally.R
 import io.github.sayururehan.wally.UiState
+import io.github.sayururehan.wally.core.Period
+import java.time.YearMonth
 
 enum class Tab(val label: String, @DrawableRes val icon: Int) {
     HOME("Home", R.drawable.ic_home),
@@ -53,7 +56,7 @@ enum class Tab(val label: String, @DrawableRes val icon: Int) {
 }
 
 /** Screens that open on top of the tabs. */
-enum class Page { REVIEW, MONTHLY, BUDGET, CATEGORIES, BACKUP }
+enum class Page { REVIEW, MONTHLY, BUDGET, CATEGORIES, BACKUP, NAMES, SUMMARY }
 
 /** What the editor is open for: an existing entry, a message from Review, or (with neither) something new. */
 data class Editing(val txn: Long? = null, val review: Long? = null) : java.io.Serializable
@@ -91,6 +94,21 @@ private fun Screens(vm: MainViewModel, ui: UiState, smsAllowed: Boolean) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
     var editing by rememberSaveable { mutableStateOf<Editing?>(null) }
+    /** The month that [Page.SUMMARY] is about, such as "2026-11". */
+    var summaryOf by rememberSaveable { mutableStateOf("") }
+    fun openSummary(p: Period) { summaryOf = p.month.toString(); vm.sawSummary(p); page = Page.SUMMARY }
+
+    val opening by vm.opening.collectAsStateWithLifecycle()
+    LaunchedEffect(opening) {
+        when (opening) {
+            // Never takes the place of an entry that the user is still typing.
+            Open.ADD -> if (editing == null) editing = Editing()
+            Open.SUMMARY -> openSummary(ui.current.previous())
+            Open.MONTHLY -> page = Page.MONTHLY
+            null -> return@LaunchedEffect
+        }
+        vm.opening.value = null
+    }
     // Keeps scroll positions and half-made choices while another screen is on top.
     val pages = rememberSaveableStateHolder()
     fun close() { page?.let { pages.removeState(it.name) }; page = null }
@@ -116,6 +134,11 @@ private fun Screens(vm: MainViewModel, ui: UiState, smsAllowed: Boolean) {
                 Page.BUDGET -> BudgetScreen(vm, ui, ::close)
                 Page.CATEGORIES -> CategoriesScreen(vm, ui, ::close)
                 Page.BACKUP -> BackupScreen(vm, ::close)
+                Page.NAMES -> NamesScreen(vm, ui, ::close)
+                Page.SUMMARY -> SummaryScreen(
+                    ui, Period(YearMonth.parse(summaryOf), ui.prefs.startDay), ::close,
+                    onOpen = { close(); vm.filter.value = it; pages.removeState(Tab.TRANSACTIONS.name); tab = Tab.TRANSACTIONS }, onEdit = { editing = Editing(txn = it.id) },
+                )
             }
         }
         return
@@ -164,8 +187,8 @@ private fun Screens(vm: MainViewModel, ui: UiState, smsAllowed: Boolean) {
         Box(Modifier.padding(padding).nestedScroll(reading)) {
             pages.SaveableStateProvider(tab.name) {
                 when (tab) {
-                    Tab.HOME -> HomeScreen(vm, ui, onPage = { page = it }, onOpen = ::open, onEdit = { editing = Editing(txn = it.id) })
-                    Tab.TRANSACTIONS -> TransactionsScreen(vm, ui, onEdit = { editing = Editing(txn = it.id) }, onSelecting = { selecting = it })
+                    Tab.HOME -> HomeScreen(vm, ui, onPage = { page = it }, onSummary = ::openSummary, onOpen = ::open, onEdit = { editing = Editing(txn = it.id) })
+                    Tab.TRANSACTIONS -> TransactionsScreen(vm, ui, onEdit = { editing = Editing(txn = it.id) }, onSelecting = { selecting = it }, onNames = { page = Page.NAMES })
                     Tab.TRENDS -> TrendsScreen(vm, ui, onOpen = ::open)
                     Tab.SETTINGS -> SettingsScreen(vm, ui, smsAllowed, onPage = { page = it })
                 }

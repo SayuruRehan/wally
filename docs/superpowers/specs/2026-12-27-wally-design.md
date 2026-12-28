@@ -43,3 +43,9 @@
 - A payment may be a credit card bill if its payee's name says so, or if a card received the same amount within 4 days. The user is asked once per payee, or once per payment if the bank doesn't name the payee. Money received on a card is never income.
 - The lock uses Android's own check and covers the app when it starts and after a minute away. It hides the screen, not the database. If the phone has no screen lock any more, Wally opens and the setting turns itself off.
 - The look and the rules for interaction are in `docs/design-system.md`.
+- Android withholds an SMS with an approval code from most apps for 3 hours, and doesn't announce it afterwards. This was confirmed with a ComBank transfer on a real phone. Wally doesn't try to get round it. A job looks at the inbox every 15 minutes, the shortest interval Android allows, and an open Wally looks every minute.
+- A transfer is nameless if the bank gave no payee or only an account number. A name typed for the first kind belongs to that transfer alone. For an account number it becomes a rule, so later transfers get it too. Suggestions come from earlier names: same amount first, then a similar amount, then the most frequent.
+- Names typed by the user are never cleaned up by a later version.
+- Transfers to a known payee can be monthly payments. They need three in a row, like most vendors, unless their category usually bills monthly.
+- Bills are announced once, up to 2 days ahead, between 8:00 and 22:00. The summary of a month is announced once, in the first 10 days after it.
+- The widget shows no amounts while the lock is on.

@@ -35,6 +35,9 @@ interface MonthlyChoice {
 }
 
 object Monthly {
+    /** Card payments, and transfers to someone known, such as a landlord. */
+    private fun isBill(t: Spend) = (t.type == TxnType.PURCHASE || t.type == TxnType.TRANSFER_OUT) && Transfers.payeeKey(t) != null
+
     private val GAP = 25L..36L
     private const val LATE_DAYS = 10L
 
@@ -43,7 +46,7 @@ object Monthly {
 
     fun list(txns: List<Spend>, choices: List<MonthlyChoice>, today: LocalDate, zone: ZoneId): List<MonthlyPayment> {
         fun day(t: Spend) = Instant.ofEpochMilli(t.occurredAt).atZone(zone).toLocalDate()
-        val byVendor = txns.filter { it.type == TxnType.PURCHASE && !Merchants.isCatchAll(it.merchantKey) }.groupBy { it.merchantKey }
+        val byVendor = txns.filter { isBill(it) }.groupBy { Transfers.payeeKey(it)!! }
         val chosen = choices.associateBy { it.merchantKey }
 
         val found = byVendor.filterKeys { it !in chosen }.mapNotNull { (_, all) ->
@@ -64,7 +67,7 @@ object Monthly {
     }
 
     private fun payment(t: Spend, last: LocalDate, due: LocalDate, today: LocalDate, addedByUser: Boolean, before: Long?) = MonthlyPayment(
-        t.merchantKey, t.merchant, t.category, t.currency, t.amountMinor, t.lkrMinor, last, due,
+        Transfers.payeeKey(t)!!, t.merchant, t.category, t.currency, t.amountMinor, t.lkrMinor, last, due,
         stopped = today > due.plusDays(LATE_DAYS), addedByUser = addedByUser, previousMinor = before,
     )
 

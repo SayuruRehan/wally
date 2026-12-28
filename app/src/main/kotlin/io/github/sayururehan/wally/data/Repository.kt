@@ -9,6 +9,7 @@ import io.github.sayururehan.wally.core.Alert
 import io.github.sayururehan.wally.core.Alerts
 import io.github.sayururehan.wally.core.BankParser
 import io.github.sayururehan.wally.core.Banks
+import io.github.sayururehan.wally.core.Budget
 import io.github.sayururehan.wally.core.Budgets
 import io.github.sayururehan.wally.core.CardBill
 import io.github.sayururehan.wally.core.CardBills
@@ -19,6 +20,7 @@ import io.github.sayururehan.wally.core.Limits
 import io.github.sayururehan.wally.core.Matching
 import io.github.sayururehan.wally.core.Merchant
 import io.github.sayururehan.wally.core.Merchants
+import io.github.sayururehan.wally.core.MonthSummary
 import io.github.sayururehan.wally.core.Monthly
 import io.github.sayururehan.wally.core.ParseResult
 import io.github.sayururehan.wally.core.ParsedTxn
@@ -31,6 +33,7 @@ import io.github.sayururehan.wally.net.RateTable
 import java.io.IOException
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -219,7 +222,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
                 }
                 if (settings.cleanedBy < 600) dao.leaveOutReceived(CardBills.RECEIVED_KEY)
                 val ruled = dao.allRules().map { it.merchantKey }.toSet()
-                dao.allTxns().filter { it.bank != null && it.merchantKey !in ruled }.forEach { t ->
+                dao.allTxns().filter { it.bank != null && it.merchantKey !in ruled && !namedByUser(it) }.forEach { t ->
                     val m = Merchants.refresh(t.merchant, t.type)
                     val better = t.copy(merchant = m.name, merchantKey = m.key, category = if (t.category == Category.OTHER) m.category else t.category)
                     if (better != t) dao.update(better)
@@ -228,6 +231,9 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         }
         settings.cleanedBy = version
     }
+
+    /** A transfer or card purchase where the bank gave no name, so the one it has is the user's own. */
+    private fun namedByUser(t: Txn) = Merchants.isCatchAll(t.merchantKey) && Merchant.keyOf(t.merchant) != t.merchantKey
 
     /** Estimates rupee amounts for foreign payments that have none. Without a connection, tries again next time. */
     suspend fun convertForeign() = withContext(Dispatchers.IO) {
@@ -318,6 +324,40 @@ class Repository(private val context: Context, private val db: WallyDb, private 
             }
             resolves?.let { dao.deleteReview(it.id) }
         }
+    }
+
+    /**
+     * Says who these transfers were for, and returns them as they were. Where the bank gives an account
+     * number, that applies to every transfer to the account, also later ones.
+     */
+    suspend fun name(t: List<Txn>, name: String, c: Category): List<Txn> = writing.withLock {
+        db.withTransaction {
+            val keys = t.map { it.merchantKey }.filter { !Merchants.isCatchAll(it) }.toSet()
+            val ids = t.map { it.id }.toSet()
+            val before = dao.allTxns().filter { it.id in ids || it.merchantKey in keys }
+            dao.upsertTxns(before.filter { it.id in ids }.map { it.copy(merchant = name, category = c) })
+            keys.forEach { dao.upsert(VendorRule(it, name, c)); dao.applyRule(it, name, c) }
+            before
+        }
+    }
+    suspend fun unname(before: List<Txn>) = db.withTransaction {
+        before.map { it.merchantKey }.toSet().filter { !Merchants.isCatchAll(it) }.forEach { dao.deleteRule(it) }
+        dao.upsertTxns(before)
+    }
+
+    suspend fun monthlyPayments(today: LocalDate) = Monthly.list(dao.allTxns(), dao.allMonthly(), today, ZoneId.systemDefault())
+
+    /** Total spending of every month that has any. */
+    suspend fun spentByMonth(): Map<YearMonth, Long> = settings.prefs.value.let { p ->
+        Spending.byPeriod(dao.allTxns(), p.startDay, ZoneId.systemDefault(), p.countCash).mapValues { (_, l) -> l.values.sum() }
+    }
+
+    /** The running month, with its budget if there is an income. */
+    suspend fun standing(today: LocalDate = LocalDate.now()): Pair<MonthSummary, Budget?> {
+        val prefs = settings.prefs.value
+        val period = Period.of(today, prefs.startDay)
+        val month = Spending.summarise(dao.allTxns(), period, today, ZoneId.systemDefault(), prefs.countCash)
+        return month to Budgets.of(period, today, month.spentMinor, dao.allIncomes(), dao.allGoals(), monthlyPayments(today))
     }
 
     // SQLite takes a limited number of values at once.

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sayururehan.wally.BuildConfig
+import io.github.sayururehan.wally.HomeWidget
 import io.github.sayururehan.wally.LocalLock
 import io.github.sayururehan.wally.MainViewModel
 import io.github.sayururehan.wally.R
@@ -87,6 +88,9 @@ fun SettingsScreen(vm: MainViewModel, ui: UiState, smsAllowed: Boolean, onPage: 
         Section("Look and privacy") {
             Panel(padding = RowsPadding, gap = 0.dp) {
                 Item("Theme", icon = R.drawable.ic_theme, value = prefs.theme.label, onClick = { dialog = Dialog.THEME })
+                if (HomeWidget.canAdd(context)) Item(
+                    "Add a widget", if (prefs.lock) "For your home screen. It hides the amounts while the lock is on." else "What's left to spend, on your home screen", R.drawable.ic_home, opens = true, onClick = { HomeWidget.add(context) },
+                )
                 Toggle("Lock Wally", "Asks for your fingerprint, face or phone PIN, and hides Wally in the recent apps", prefs.lock, icon = R.drawable.ic_lock) { on ->
                     if (on && !lock.available()) dialog = Dialog.NO_SCREEN_LOCK
                     else lock.ask(if (on) "Turn on the lock" else "Turn off the lock") { ok -> if (ok) vm.setPrefs(vm.prefs.value.copy(lock = on)) }
@@ -97,6 +101,8 @@ fun SettingsScreen(vm: MainViewModel, ui: UiState, smsAllowed: Boolean, onPage: 
         Section("Notifications") {
             Panel(padding = RowsPadding, gap = 0.dp) {
                 Toggle("Point out unusual payments", "Double charges, price rises and unusually large payments", prefs.paymentAlerts, icon = R.drawable.ic_bell) { vm.setPrefs(prefs.copy(paymentAlerts = it)) }
+                Toggle("Remind me of bills", "Up to 2 days before a monthly payment is due", prefs.billReminders, icon = R.drawable.ic_calendar) { vm.setPrefs(prefs.copy(billReminders = it)) }
+                Toggle("Monthly summary", "When your month is over", prefs.monthSummary, icon = R.drawable.ic_trends) { vm.setPrefs(prefs.copy(monthSummary = it)) }
                 if (!canNotify) Item("Allow notifications", "Android is blocking them, so you only see these on Home", R.drawable.ic_warning, opens = true, onClick = {
                     context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                 })

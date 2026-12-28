@@ -1,6 +1,13 @@
 <resources>
     <color name="surface">#F5F7F6</color>
     <color name="icon_bg">#0F5C52</color>
+    <!-- For the widget. The rest of the app takes its colours from Theme.kt. -->
+    <color name="panel">#FFFFFF</color>
+    <color name="ink">#17201D</color>
+    <color name="muted">#56635E</color>
+    <color name="accent">#0F5C52</color>
+    <color name="on_accent">#FFFFFF</color>
+    <string name="widget_description">What you can still spend this month</string>
     <style name="Theme.Wally" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/surface</item>
     </style>

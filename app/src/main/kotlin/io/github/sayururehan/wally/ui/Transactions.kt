@@ -50,6 +50,7 @@ import io.github.sayururehan.wally.UiState
 import io.github.sayururehan.wally.core.Banks
 import io.github.sayururehan.wally.core.Categories
 import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.ComBankParser
 import io.github.sayururehan.wally.core.Money
 import io.github.sayururehan.wally.core.Spending
 import io.github.sayururehan.wally.core.TxnType
@@ -87,7 +88,7 @@ private fun Filter.matches(t: Txn, names: Categories): Boolean {
 private enum class Picking { MONTH, CATEGORIES, BANKS, MOVE }
 
 @Composable
-fun TransactionsScreen(vm: MainViewModel, ui: UiState, onEdit: (Txn) -> Unit, onSelecting: (Boolean) -> Unit) {
+fun TransactionsScreen(vm: MainViewModel, ui: UiState, onEdit: (Txn) -> Unit, onSelecting: (Boolean) -> Unit, onNames: () -> Unit) {
     val filter by vm.filter.collectAsStateWithLifecycle()
     val names = ui.categories
     val shown = remember(ui.txns, filter, names) { ui.txns.filter { filter.matches(it, names) } }
@@ -147,6 +148,18 @@ fun TransactionsScreen(vm: MainViewModel, ui: UiState, onEdit: (Txn) -> Unit, on
             }
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+            // Only for users of the one bank whose transfer message carries a code.
+            val held = !ui.seen.delayNote && ui.txns.any { it.type == TxnType.TRANSFER_OUT && it.bank == ComBankParser.bankName }
+            if (!choosing && !narrowed && days.isNotEmpty() && (held || ui.unnamed.isNotEmpty())) item(key = "notes") {
+                Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), Arrangement.spacedBy(12.dp)) {
+                    if (held) ActionCard(R.drawable.ic_info, "ComBank transfers show up later", "Android can hide messages with an approval code from other apps for 3 hours. Wally adds the transfer once it can read the message, so there's no need to add it by hand.") {
+                        LinkButton("Got it", onClick = vm::sawDelayNote)
+                    }
+                    if (ui.unnamed.isNotEmpty()) Panel(padding = RowsPadding) {
+                        Item(if (ui.unnamed.size == 1) "1 transfer without a name" else "${ui.unnamed.size} transfers without a name", "Say who they were for", R.drawable.ic_transfers, opens = true, onClick = onNames)
+                    }
+                }
+            }
             days.forEach { (day, list) ->
                 stickyHeader(key = day.toEpochDay()) {
                     Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
