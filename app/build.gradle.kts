@@ -28,6 +28,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Forks: point this at your own repository.
         buildConfigField("String", "UPDATE_REPO", "\"SayuruRehan/wally\"")
+        // docs/split, as GitHub Pages serves it. Must be lower case.
+        buildConfigField("String", "SPLIT_PAGE", "\"https://sayururehan.github.io/wally/split/\"")
     }
     signingConfigs {
         if (keystore != null) create("release") {

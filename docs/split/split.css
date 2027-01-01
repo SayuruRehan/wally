@@ -1,0 +1,43 @@
+/* The same colours and spacing as the app, see docs/design-system.md. */
+:root {
+  --page: #f5f7f6; --panel: #fff; --ink: #17201d; --soft: #56635e; --quiet: #e9edeb; --line: #d9dfdc; --accent: #0f5c52; --on-accent: #fff;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --page: #101513; --panel: #232c29; --ink: #e7ecea; --soft: #aab6b1; --quiet: #35403c; --line: #35403c; --accent: #7fd1c2; --on-accent: #04332c; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; overflow-wrap: anywhere; }
+main { max-width: 560px; margin: 0 auto; padding: 24px 20px 40px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; letter-spacing: -0.01em; }
+h2 { font-size: 18px; margin: 32px 0 12px; }
+p { margin: 0; }
+.soft { color: var(--soft); font-size: 14px; }
+.panel { background: var(--panel); border-radius: 16px; padding: 16px; }
+.panel + .panel { margin-top: 12px; }
+.rows { padding: 4px 0; }
+.row { display: flex; gap: 16px; align-items: center; justify-content: space-between; min-height: 52px; padding: 10px 16px; }
+.row > :first-child { flex: 1; min-width: 0; }
+.money { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-height: 44px; padding: 8px 16px; cursor: pointer; }
+button[aria-pressed="true"] { background: var(--ink); color: var(--page); border-color: var(--ink); }
+button.copy { background: var(--quiet); border-color: transparent; margin-top: 12px; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ask { margin: 24px 0 16px; font-weight: 600; }
+.answer { font-size: 18px; font-weight: 600; }
+.answer + .answer { margin-top: 8px; }
+.answer + div { margin-top: 12px; }
+summary { list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+details .parts { padding: 0 16px 12px; }
+.part { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; font-size: 14px; color: var(--soft); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 400; font-size: 14px; color: var(--soft); }
+th, td { padding: 10px 8px; }
+th:first-child, td:first-child { padding-left: 16px; }
+th:last-child, td:last-child { padding-right: 16px; }
+th.money { text-align: right; }
+footer { margin-top: 32px; }
+footer p + p { margin-top: 8px; }
+a { color: var(--accent); }

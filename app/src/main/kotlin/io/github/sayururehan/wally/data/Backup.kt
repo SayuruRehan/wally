@@ -1,6 +1,7 @@
 package io.github.sayururehan.wally.data
 
 import io.github.sayururehan.wally.core.Category
+import io.github.sayururehan.wally.core.SplitBy
 import io.github.sayururehan.wally.core.TxnType
 import org.json.JSONArray
 import org.json.JSONException
@@ -11,11 +12,13 @@ object Backup {
     class Data(
         val txns: List<Txn>, val rules: List<VendorRule>, val reviews: List<Review>, val seen: List<SeenSms>,
         val monthly: List<MonthlyEntry>, val incomes: List<Income>, val goals: List<Goal>, val limits: List<CategoryLimit>,
-        val categories: List<CategoryRow>, val leaveOuts: List<LeaveOut>, val startDay: Int?,
+        val categories: List<CategoryRow>, val leaveOuts: List<LeaveOut>, val startDay: Int?, val splits: List<Split> = emptyList(),
     )
+    /** A group of shared expenses. Ids are places in the lists of this file: of people in [people], and of payments in [Data.txns]. */
+    data class Split(val group: SplitGroup, val people: List<SplitPerson>, val shared: List<Pair<SplitExpense, List<SplitPart>>>)
     class InvalidBackup(message: String) : Exception(message)
 
-    private const val FORMAT = 4
+    private const val FORMAT = 5
 
     fun write(d: Data): String = JSONObject().apply {
         put("app", "wally")
@@ -25,7 +28,7 @@ object Backup {
             put("lkrMinor", t.lkrMinor ?: JSONObject.NULL); put("merchant", t.merchant); put("merchantKey", t.merchantKey)
             put("category", t.category.id); put("occurredAt", t.occurredAt); put("account", t.account ?: JSONObject.NULL)
             put("bank", t.bank ?: JSONObject.NULL); put("note", t.note); put("excluded", t.excluded)
-            put("lkrEstimated", t.lkrEstimated)
+            put("lkrEstimated", t.lkrEstimated); put("shareMinor", t.shareMinor ?: JSONObject.NULL)
         })
         put("vendorRules", d.rules.toJson { r -> put("merchantKey", r.merchantKey); put("name", r.name); put("category", r.category.id) })
         put("review", d.reviews.toJson { r -> put("sender", r.sender); put("body", r.body); put("sentAt", r.sentAt) })
@@ -41,6 +44,15 @@ object Backup {
         put("limits", d.limits.toJson { l -> put("category", l.category.id); put("amountMinor", l.amountMinor) })
         put("categories", d.categories.toJson { c -> put("id", c.category.id); put("label", c.label); put("icon", c.icon); put("hidden", c.hidden) })
         put("leaveOut", d.leaveOuts.toJson { l -> put("key", l.key); put("leaveOut", l.leaveOut) })
+        put("groups", d.splits.toJson { s ->
+            put("name", s.group.name); put("simplify", s.group.simplify); put("createdAt", s.group.createdAt)
+            put("people", s.people.toJson { p -> put("name", p.name); put("me", p.isMe) })
+            put("expenses", s.shared.toJson { (e, parts) ->
+                put("title", e.title); put("amountMinor", e.amountMinor); put("occurredAt", e.occurredAt); put("category", e.category.id); put("method", e.method.name)
+                put("settlement", e.settlement); put("transaction", e.txnId ?: JSONObject.NULL); put("ownTransaction", e.ownTxn)
+                put("parts", parts.toJson { p -> put("person", p.person); put("paidMinor", p.paidMinor); put("owedMinor", p.owedMinor); put("weight", p.weight) })
+            })
+        })
         d.startDay?.let { put("startDay", it) }
     }.toString(1)
 
@@ -56,7 +68,7 @@ object Backup {
                     merchant = t.getString("merchant"), merchantKey = t.getString("merchantKey"), category = Category(t.getString("category")),
                     occurredAt = t.getLong("occurredAt"), account = t.text("account"), bank = t.text("bank"),
                     note = t.getString("note"), excluded = t.getBoolean("excluded"),
-                    lkrEstimated = t.optBoolean("lkrEstimated"),
+                    lkrEstimated = t.optBoolean("lkrEstimated"), shareMinor = if (t.isNull("shareMinor")) null else t.getLong("shareMinor"),
                 )
             },
             rules = o.getJSONArray("vendorRules").map { VendorRule(it.getString("merchantKey"), it.getString("name"), Category(it.getString("category"))) },
@@ -78,6 +90,20 @@ object Backup {
             categories = o.optJSONArray("categories")?.map { CategoryRow(Category(it.getString("id")), it.getString("label"), it.getString("icon"), it.getBoolean("hidden")) }.orEmpty(),
             leaveOuts = o.optJSONArray("leaveOut")?.map { LeaveOut(it.getString("key"), it.getBoolean("leaveOut")) }.orEmpty(),
             startDay = o.optInt("startDay").takeIf { it in 1..31 },
+            // Added in format 5.
+            splits = o.optJSONArray("groups")?.map { g ->
+                Split(
+                    SplitGroup(name = g.getString("name"), simplify = g.getBoolean("simplify"), createdAt = g.getLong("createdAt")),
+                    g.getJSONArray("people").map { SplitPerson(groupId = 0, name = it.getString("name"), isMe = it.getBoolean("me")) },
+                    g.getJSONArray("expenses").map { e ->
+                        SplitExpense(
+                            groupId = 0, title = e.getString("title"), amountMinor = e.getLong("amountMinor"), occurredAt = e.getLong("occurredAt"),
+                            category = Category(e.getString("category")), method = SplitBy.valueOf(e.getString("method")), settlement = e.getBoolean("settlement"),
+                            txnId = if (e.isNull("transaction")) null else e.getLong("transaction"), ownTxn = e.getBoolean("ownTransaction"),
+                        ) to e.getJSONArray("parts").map { SplitPart(0, it.getLong("person"), it.getLong("paidMinor"), it.getLong("owedMinor"), it.getLong("weight")) }
+                    },
+                )
+            }.orEmpty(),
         )
     } catch (_: JSONException) {
         throw InvalidBackup("This file is damaged or isn't a Wally backup.")

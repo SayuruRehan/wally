@@ -30,10 +30,6 @@ import io.github.sayururehan.wally.R
 import io.github.sayururehan.wally.core.Money
 import io.github.sayururehan.wally.core.MonthlyPayment
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-
-private val shortDay = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
 private fun perMonth(list: List<MonthlyPayment>) = rs(list.sumOf { it.lkrMinor ?: 0 }) + " a month"
 

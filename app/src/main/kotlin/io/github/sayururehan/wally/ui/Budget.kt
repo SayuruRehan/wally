@@ -43,10 +43,7 @@ import io.github.sayururehan.wally.core.Money
 import io.github.sayururehan.wally.core.TxnType
 import io.github.sayururehan.wally.dayOf
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
-private val shortDay = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private fun percentText(p: Double) = p.toString().removeSuffix(".0") + "%"
 
 /** The top of Home while a month with an income is running. */
@@ -156,13 +153,14 @@ fun BudgetScreen(vm: MainViewModel, ui: UiState, onBack: () -> Unit) {
                 Note("Wally notifies you at 80% and again at 100%.")
                 val limits = ui.plan.limits.associate { it.category to it.amountMinor }
                 // Those with a limit first, then where the money goes. The rest only on request.
+                val now = ui.summary.byCategory.associate { it.key to it.minor }
                 val offered = names.all.filter { it.category != Category.INCOME && (!it.hidden || it.category in limits) }
-                    .sortedWith(compareBy({ it.category !in limits }, { -(ui.usual[it.category] ?: 0) }))
+                    .sortedWith(compareBy({ it.category !in limits }, { -maxOf(ui.usual[it.category] ?: 0, now[it.category] ?: 0) }))
                 val shown = if (allLimits) offered else offered.take(maxOf(6, limits.size))
                 Panel(padding = RowsPadding, gap = 0.dp) {
                     shown.forEach { c ->
                         Item(
-                            c.label, ui.usual[c.category]?.let { "Usually ${rs(it)}" }, categoryIcon(c.icon), limits[c.category]?.let(::rs) ?: "Set",
+                            c.label, ui.usual[c.category]?.let { "Usually ${rs(it)}" } ?: now[c.category]?.let { "${rs(it)} this month" }, categoryIcon(c.icon), limits[c.category]?.let(::rs) ?: "Set",
                             valueColor = if (c.category in limits) accent else muted, onClick = { editLimit = c.category },
                         )
                     }

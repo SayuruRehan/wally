@@ -2,6 +2,14 @@
 
 The top section is shown in the app when it offers the update.
 
+## 0.8.0
+
+- Split expenses with friends, in the new Split tab. Make a group, say who paid and who shares it, equally or by amount, percent or shares. Wally works out who pays whom.
+- Your friends don't need the app. Share a group as a picture, a link or a message, for example on WhatsApp. The link opens in any browser, also on an iPhone.
+- Only your part of a shared expense counts as your spending. Wally finds the bank payment you paid it with, so nothing is counted twice.
+- Add money coming in by hand: tap +, then Money in.
+- The widget no longer looks stuck when Wally is locked. Tap it, unlock Wally, and choose whether it may show amounts.
+
 ## 0.7.0
 
 - Delayed ComBank transfers now appear by themselves. Android can hide messages with an approval code for about 3 hours, so Wally checks again every 15 minutes, and every minute while it's open.

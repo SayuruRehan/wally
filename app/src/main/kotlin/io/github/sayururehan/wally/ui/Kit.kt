@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -39,12 +41,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +67,13 @@ import io.github.sayururehan.wally.core.Categories
 import io.github.sayururehan.wally.core.Category
 import io.github.sayururehan.wally.core.CategoryInfo
 import io.github.sayururehan.wally.core.Money
+import io.github.sayururehan.wally.dayOf
+import io.github.sayururehan.wally.zone
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 // The building blocks every screen is made of.
 
@@ -281,3 +292,31 @@ fun Empty(@DrawableRes icon: Int, title: String, detail: String, action: (@Compo
 @Composable
 fun Note(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) =
     Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+
+internal val shortDay: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+
+/** Picks a day and keeps the time. [quick] offers today and yesterday first, for something new. */
+@Composable
+fun DateChips(at: Long, quick: Boolean, onChange: (Long) -> Unit) {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val today = LocalDate.now()
+    val day = dayOf(at)
+    fun set(d: LocalDate) = onChange(Instant.ofEpochMilli(at).atZone(zone).with(d).toInstant().toEpochMilli())
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (quick) {
+            Chip("Today", day == today) { set(today) }
+            Chip("Yesterday", day == today.minusDays(1)) { set(today.minusDays(1)) }
+        }
+        val other = !quick || day < today.minusDays(1)
+        Chip(if (other) dayLabel(day) else "Another day", other && quick, R.drawable.ic_calendar) { picking = true }
+    }
+    if (picking) {
+        // The picker works in UTC days, so convert there and back without shifting the date.
+        val picker = rememberDatePickerState(day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(
+            { picking = false },
+            confirmButton = { LinkButton("OK") { picker.selectedDateMillis?.let { set(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }; picking = false } },
+            dismissButton = { LinkButton("Cancel") { picking = false } },
+        ) { DatePicker(picker) }
+    }
+}

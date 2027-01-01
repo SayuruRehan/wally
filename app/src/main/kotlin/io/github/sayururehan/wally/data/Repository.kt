@@ -36,6 +36,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -52,6 +53,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     val limits = dao.limits()
     val categories = dao.categories()
     val leaveOuts = dao.leaveOuts()
+    val groups = combine(dao.groups(), dao.people(), dao.shared(), dao.parts(), Group::all)
 
     fun canReadSms() = listOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
         .all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -387,8 +389,100 @@ class Repository(private val context: Context, private val db: WallyDb, private 
     }
     suspend fun categoryNames() = Categories(dao.allCategories())
 
+    /** People without an id are new, and those missing from [people] are removed. Returns the group's id. */
+    suspend fun saveGroup(g: SplitGroup, people: List<SplitPerson>): Long = db.withTransaction {
+        val id = if (g.id == 0L) dao.insert(g) else g.id.also { dao.update(g) }
+        val kept = people.map { it.id }.toSet()
+        dao.people(id).filter { it.id !in kept }.forEach { dao.deletePerson(it.id) }
+        people.forEach { p -> if (p.id == 0L) dao.insert(p.copy(groupId = id)) else dao.update(p) }
+        id
+    }
+
+    /** Removes the group only. The user's payments keep counting the way they did. */
+    suspend fun deleteGroup(g: Group) = db.withTransaction {
+        g.shared.forEach { dao.deleteParts(it.expense.id); dao.deleteShared(it.expense.id) }
+        g.people.forEach { dao.deletePerson(it.id) }
+        dao.deleteGroup(g.id)
+    }
+    suspend fun putBack(g: Group) = db.withTransaction {
+        dao.insert(g.info); dao.insertPeople(g.people); dao.insertShared(g.shared.map { it.expense }); dao.insertParts(g.shared.flatMap { it.parts })
+    }
+
+    /**
+     * Saves a shared expense, and makes the user's own spending count only their part of it.
+     * [payment] is the entry they paid it with. If there is none, one is added: what they paid, or if a friend paid, their part.
+     */
+    suspend fun saveShared(e: SplitExpense, parts: List<SplitPart>, payment: Long?) = writing.withLock {
+        db.withTransaction {
+            val old = if (e.id == 0L) null else dao.shared(e.id)
+            val own = old?.takeIf { it.ownTxn }?.txnId?.let { dao.txn(it) }
+            if (old != null && !old.ownTxn && old.txnId != payment) letGo(old)
+            val me = dao.people(e.groupId).firstOrNull { it.isMe }?.id
+            val paid = parts.firstOrNull { it.person == me }?.paidMinor ?: 0
+            val owed = parts.firstOrNull { it.person == me }?.owedMinor ?: 0
+            val linked = payment?.let { dao.txn(it) }
+            val txnId: Long? = when {
+                linked != null -> {
+                    dao.update(
+                        if (e.settlement) linked.copy(excluded = true, note = linked.note.ifEmpty { SETTLED })
+                        else linked.copy(shareMinor = owed, category = e.category),
+                    )
+                    linked.id
+                }
+                e.settlement || (paid == 0L && owed == 0L) -> null
+                else -> {
+                    val amount = if (paid > 0) paid else owed
+                    val t = (own ?: Txn(
+                        type = TxnType.PURCHASE, amountMinor = 0, currency = "LKR", lkrMinor = null, merchant = "", merchantKey = "", category = e.category,
+                        occurredAt = e.occurredAt, account = null, bank = null,
+                    )).copy(
+                        amountMinor = amount, lkrMinor = amount, merchant = e.title, merchantKey = Merchant.keyOf(e.title), category = e.category, occurredAt = e.occurredAt,
+                        shareMinor = if (paid > 0) owed else null,
+                    )
+                    if (own == null) dao.insert(t) else { dao.update(t); t.id }
+                }
+            }
+            if (own != null && own.id != txnId) dao.deleteTxns(listOf(own.id))
+            val saved = e.copy(txnId = txnId, ownTxn = txnId != null && linked == null)
+            val id = if (e.id == 0L) dao.insert(saved) else e.id.also { dao.update(saved); dao.deleteParts(it) }
+            dao.insertParts(parts.map { it.copy(expenseId = id) })
+        }
+    }
+
+    /** The payment behind [e] counts in full again. */
+    private suspend fun letGo(e: SplitExpense) {
+        val t = e.txnId?.let { dao.txn(it) } ?: return
+        dao.update(if (e.settlement) t.copy(excluded = false, note = if (t.note == SETTLED) "" else t.note) else t.copy(shareMinor = null))
+    }
+
+    /** Returns the payment behind it as it was, for [putBackShared]. */
+    suspend fun deleteShared(s: Shared): Txn? = writing.withLock {
+        db.withTransaction {
+            val t = s.expense.txnId?.let { dao.txn(it) }
+            if (!s.expense.ownTxn) letGo(s.expense) else if (t != null) dao.deleteTxns(listOf(t.id))
+            dao.deleteParts(s.expense.id); dao.deleteShared(s.expense.id)
+            t
+        }
+    }
+    suspend fun putBackShared(s: Shared, t: Txn?) = db.withTransaction {
+        t?.let { dao.upsertTxns(listOf(it)) }
+        dao.insertShared(listOf(s.expense)); dao.insertParts(s.parts)
+    }
+
+    private suspend fun splitsFor(txns: List<Txn>): List<Backup.Split> {
+        val place = txns.withIndex().associate { it.value.id to it.index.toLong() }
+        return Group.all(dao.allGroups(), dao.allPeople(), dao.allShared(), dao.allParts()).map { g ->
+            val person = g.people.withIndex().associate { it.value.id to it.index.toLong() }
+            Backup.Split(g.info, g.people, g.shared.map { s ->
+                val txn = s.expense.txnId?.let { place[it] }
+                s.expense.copy(txnId = txn, ownTxn = txn != null && s.expense.ownTxn) to s.parts.mapNotNull { p -> person[p.person]?.let { p.copy(person = it) } }
+            })
+        }
+    }
+
     suspend fun export(): String = Backup.write(db.withTransaction {
-        Backup.Data(dao.allTxns(), dao.allRules(), dao.allReviews(), dao.allSeen(), dao.allMonthly(), dao.allIncomes(), dao.allGoals(), dao.allLimits(), dao.allCategories(), dao.allLeaveOuts(), settings.prefs.value.startDay)
+        val txns = dao.allTxns()
+        Backup.Data(txns, dao.allRules(), dao.allReviews(), dao.allSeen(), dao.allMonthly(), dao.allIncomes(), dao.allGoals(), dao.allLimits(), dao.allCategories(), dao.allLeaveOuts(), settings.prefs.value.startDay, splitsFor(txns))
     })
 
     /** Replaces everything. The file is read completely first, so a bad file changes nothing. */
@@ -398,9 +492,19 @@ class Repository(private val context: Context, private val db: WallyDb, private 
             db.withTransaction {
                 dao.clearTxns(); dao.clearRules(); dao.clearReviews(); dao.clearSeen(); dao.clearMonthly()
                 dao.clearIncomes(); dao.clearGoals(); dao.clearLimits(); dao.clearCategories(); dao.clearLeaveOuts()
-                dao.insertAll(data.txns); dao.upsertRules(data.rules); dao.insertReviews(data.reviews); dao.insertSeen(data.seen); dao.upsertMonthly(data.monthly)
+                dao.clearGroups(); dao.clearPeople(); dao.clearShared(); dao.clearParts()
+                val ids = dao.insertAll(data.txns); dao.upsertRules(data.rules); dao.insertReviews(data.reviews); dao.insertSeen(data.seen); dao.upsertMonthly(data.monthly)
                 dao.upsertIncomes(data.incomes); dao.upsertGoals(data.goals); dao.upsertLimits(data.limits)
                 dao.upsertCategories(data.categories); dao.upsertLeaveOuts(data.leaveOuts)
+                data.splits.forEach { s ->
+                    val group = dao.insert(s.group.copy(id = 0))
+                    val people = s.people.map { dao.insert(it.copy(id = 0, groupId = group)) }
+                    s.shared.forEach { (e, parts) ->
+                        val txn = e.txnId?.let { ids.getOrNull(it.toInt()) }
+                        val id = dao.insert(e.copy(id = 0, groupId = group, txnId = txn, ownTxn = txn != null && e.ownTxn))
+                        dao.insertParts(parts.mapNotNull { p -> people.getOrNull(p.person.toInt())?.let { p.copy(expenseId = id, person = it) } })
+                    }
+                }
             }
         }
         data.startDay?.let { settings.save(settings.prefs.value.copy(startDay = it)) }
@@ -417,6 +521,7 @@ class Repository(private val context: Context, private val db: WallyDb, private 
         const val SAME_MESSAGE_MS = 2 * 60_000L
         const val DAY_MS = 86_400_000L
         const val OWN_TRANSFER = "Between your own accounts"
+        const val SETTLED = "Settling shared expenses"
         val balance = Regex("""(?:\b|_)bal(?:ance)?\b""", RegexOption.IGNORE_CASE)
         val ONLINE_TRANSFER_KEY = Merchant.keyOf(Merchants.ONLINE_TRANSFER)
     }

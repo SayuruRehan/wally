@@ -53,6 +53,7 @@ import io.github.sayururehan.wally.core.Category
 import io.github.sayururehan.wally.core.ComBankParser
 import io.github.sayururehan.wally.core.Money
 import io.github.sayururehan.wally.core.Spending
+import io.github.sayururehan.wally.core.Statement.Companion.money
 import io.github.sayururehan.wally.core.TxnType
 import io.github.sayururehan.wally.core.covers
 import io.github.sayururehan.wally.data.Review
@@ -73,7 +74,7 @@ fun dayLabel(d: LocalDate): String = when (d) {
 }
 private fun clock(millis: Long) = Instant.ofEpochMilli(millis).atZone(zone).format(time)
 
-private fun Txn.needsRupees() = lkrMinor == null && !excluded && type != TxnType.CREDIT && type != TxnType.DECLINED
+private fun Txn.needsRupees() = lkrMinor == null && shareMinor == null && !excluded && type != TxnType.CREDIT && type != TxnType.DECLINED
 
 private fun Filter.matches(t: Txn, names: Categories): Boolean {
     if (!categories.covers(t.category)) return false
@@ -238,7 +239,8 @@ private fun TxnRow(t: Txn, showBank: Boolean, ticked: Boolean?, onClick: () -> U
             color = if (dead) muted else if (sign == "+") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             textDecoration = if (dead) TextDecoration.LineThrough else null,
         )
-        if (t.currency != "LKR") Note(t.lkrMinor?.let { if (t.lkrEstimated) "About ${rs(it)}" else Money.format(it) } ?: "Add rupee amount")
+        t.shareMinor?.let { Note("Your part ${money(it)}") }
+        if (t.currency != "LKR" && t.shareMinor == null) Note(t.lkrMinor?.let { if (t.lkrEstimated) "About ${rs(it)}" else Money.format(it) } ?: "Add rupee amount")
     }
 }
 

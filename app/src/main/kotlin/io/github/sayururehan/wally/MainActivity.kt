@@ -97,6 +97,6 @@ class MainActivity : ComponentActivity() {
 
 /** Places that a notification or the widget can open. */
 enum class Open {
-    ADD, SUMMARY, MONTHLY;
+    ADD, SUMMARY, MONTHLY, WIDGET;
     val action get() = "io.github.sayururehan.wally.$name"
 }

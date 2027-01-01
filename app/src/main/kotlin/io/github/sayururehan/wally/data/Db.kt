@@ -22,7 +22,9 @@ import io.github.sayururehan.wally.core.CategoryChoice
 import io.github.sayururehan.wally.core.GoalEntry
 import io.github.sayururehan.wally.core.IncomeEntry
 import io.github.sayururehan.wally.core.MonthlyChoice
+import io.github.sayururehan.wally.core.Part
 import io.github.sayururehan.wally.core.Recorded
+import io.github.sayururehan.wally.core.SplitBy
 import io.github.sayururehan.wally.core.TxnType
 import kotlinx.coroutines.flow.Flow
 
@@ -45,6 +47,7 @@ data class Txn(
     override val excluded: Boolean = false,
     /** True if [lkrMinor] was worked out from an exchange rate, not given by the bank or the user. */
     @ColumnInfo(defaultValue = "0") val lkrEstimated: Boolean = false,
+    override val shareMinor: Long? = null,
 ) : Recorded
 
 /** The user's choice for a vendor. Wins over the built-in guess. */
@@ -102,6 +105,36 @@ data class CategoryRow(
 @Entity(tableName = "leave_out")
 data class LeaveOut(@PrimaryKey val key: String, val leaveOut: Boolean)
 
+/** People who share expenses, such as a trip or a flat. */
+@Entity(tableName = "split_group")
+data class SplitGroup(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String,
+    /** True to settle with as few payments as possible, even between people who never shared an expense. */
+    val simplify: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "split_person", indices = [Index("groupId")])
+data class SplitPerson(@PrimaryKey(autoGenerate = true) val id: Long = 0, val groupId: Long, val name: String, val isMe: Boolean = false)
+
+/** A shared expense, or ([settlement]) money one person gave another. Always in rupees. */
+@Entity(tableName = "split_expense", indices = [Index("groupId"), Index("txnId")])
+data class SplitExpense(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val groupId: Long, val title: String, val amountMinor: Long, val occurredAt: Long,
+    val category: Category, val method: SplitBy = SplitBy.EQUAL, val settlement: Boolean = false,
+    /** The entry among the user's payments that stands for this. It may have been deleted since. */
+    val txnId: Long? = null,
+    /** True if Wally added that entry for this expense, false if it was there before. */
+    val ownTxn: Boolean = false,
+)
+
+@Entity(tableName = "split_part", primaryKeys = ["expenseId", "person"])
+data class SplitPart(
+    val expenseId: Long, override val person: Long, override val paidMinor: Long, override val owedMinor: Long,
+    /** What the user typed for this person, see Splits.divide. */
+    val weight: Long,
+) : Part
+
 /** A category is stored as its id. */
 class Converters {
     @TypeConverter fun toId(c: Category): String = c.id
@@ -114,7 +147,7 @@ interface WallyDao {
     @Query("SELECT * FROM txn") suspend fun allTxns(): List<Txn>
     @Query("SELECT * FROM txn WHERE id = :id") suspend fun txn(id: Long): Txn?
     @Insert suspend fun insert(t: Txn): Long
-    @Insert suspend fun insertAll(t: List<Txn>)
+    @Insert suspend fun insertAll(t: List<Txn>): List<Long>
     @Update suspend fun update(t: Txn)
     @Upsert suspend fun upsertTxns(t: List<Txn>)
     @Query("DELETE FROM txn WHERE id IN (:ids)") suspend fun deleteTxns(ids: List<Long>)
@@ -200,6 +233,34 @@ interface WallyDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertSeen(s: List<SeenSms>)
     @Query("SELECT * FROM seen_sms") suspend fun allSeen(): List<SeenSms>
 
+    @Query("SELECT * FROM split_group") fun groups(): Flow<List<SplitGroup>>
+    @Query("SELECT * FROM split_person") fun people(): Flow<List<SplitPerson>>
+    @Query("SELECT * FROM split_expense ORDER BY occurredAt DESC, id DESC") fun shared(): Flow<List<SplitExpense>>
+    @Query("SELECT * FROM split_part") fun parts(): Flow<List<SplitPart>>
+    @Query("SELECT * FROM split_group") suspend fun allGroups(): List<SplitGroup>
+    @Query("SELECT * FROM split_person") suspend fun allPeople(): List<SplitPerson>
+    @Query("SELECT * FROM split_expense") suspend fun allShared(): List<SplitExpense>
+    @Query("SELECT * FROM split_part") suspend fun allParts(): List<SplitPart>
+    @Query("SELECT * FROM split_person WHERE groupId = :group") suspend fun people(group: Long): List<SplitPerson>
+    @Query("SELECT * FROM split_expense WHERE id = :id") suspend fun shared(id: Long): SplitExpense?
+    @Insert suspend fun insert(g: SplitGroup): Long
+    @Insert suspend fun insert(p: SplitPerson): Long
+    @Insert suspend fun insert(e: SplitExpense): Long
+    @Update suspend fun update(g: SplitGroup)
+    @Update suspend fun update(p: SplitPerson)
+    @Update suspend fun update(e: SplitExpense)
+    @Insert suspend fun insertPeople(p: List<SplitPerson>)
+    @Insert suspend fun insertShared(e: List<SplitExpense>)
+    @Insert suspend fun insertParts(p: List<SplitPart>)
+    @Query("DELETE FROM split_part WHERE expenseId = :id") suspend fun deleteParts(id: Long)
+    @Query("DELETE FROM split_expense WHERE id = :id") suspend fun deleteShared(id: Long)
+    @Query("DELETE FROM split_person WHERE id = :id") suspend fun deletePerson(id: Long)
+    @Query("DELETE FROM split_group WHERE id = :id") suspend fun deleteGroup(id: Long)
+    @Query("DELETE FROM split_group") suspend fun clearGroups()
+    @Query("DELETE FROM split_person") suspend fun clearPeople()
+    @Query("DELETE FROM split_expense") suspend fun clearShared()
+    @Query("DELETE FROM split_part") suspend fun clearParts()
+
     @Query("DELETE FROM txn") suspend fun clearTxns()
     @Query("DELETE FROM vendor_rule") suspend fun clearRules()
     @Query("DELETE FROM review") suspend fun clearReviews()
@@ -212,9 +273,10 @@ interface WallyDao {
     entities = [
         Txn::class, VendorRule::class, Review::class, SeenSms::class, Rate::class, MonthlyEntry::class,
         Income::class, Goal::class, CategoryLimit::class, CategoryRow::class, LeaveOut::class,
+        SplitGroup::class, SplitPerson::class, SplitExpense::class, SplitPart::class,
     ],
-    version = 4, exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    version = 5, exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
 )
 @TypeConverters(Converters::class)
 abstract class WallyDb : RoomDatabase() {

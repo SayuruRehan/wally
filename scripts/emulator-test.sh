@@ -134,7 +134,7 @@ BEFORE=$(db "$SPENT"); WAS=$(db "$SUMS"); echo "Before the update: $WAS, spent $
 echo "== Update to $VERSION"
 adb install -r out/new.apk
 adb shell am start -W -n $APP/.MainActivity; wait_for "Spent"; sleep 3
-expect "the database was upgraded" "PRAGMA user_version" 4
+expect "the database was upgraded" "PRAGMA user_version" 5
 expect "nothing was lost or changed" "$SUMS" "$WAS"
 expect "money moved to the user's own BOC account isn't spending" "SELECT group_concat(bank||excluded) FROM (SELECT bank,excluded FROM txn WHERE amountMinor=700000 ORDER BY bank)" "Bank of Ceylon1,Commercial Bank1"
 expect "two People's Bank messages are one transfer, with its fee and payee" "SELECT merchant||amountMinor||account FROM txn WHERE bank LIKE 'People%' AND amountMinor=502500" "Nimal Perera50250033"
@@ -182,7 +182,7 @@ adb shell input keyevent TAB; adb shell input text 5; adb shell input keyevent B
 tap "Add"; wait_for "added by you"
 expect "a payment added by hand is kept" "SELECT name||amountMinor||'-'||day FROM monthly" "Gym500000-5"
 adb shell input keyevent BACK; scroll_to "Rs 9,095 a month"
-tap Transactions; wait_for "PickMe"; wait_for "ComBank transfers show up later"; shot 50-transactions-note; tap "Got it"; shot 7-transactions
+tap Payments; wait_for "PickMe"; wait_for "ComBank transfers show up later"; shot 50-transactions-note; tap "Got it"; shot 7-transactions
 tap "Select"; tap "PickMe"; tap "Keells"; wait_for "2 selected"; shot 24-selecting; tap "Change category"; wait_for "Move 2 payments to"; shot 25-move; tap "Travel"; sleep 1
 expect "two payments moved at once" "SELECT count(*) FROM txn WHERE category='TRAVEL'" 2
 tap "Undo"; sleep 1; expect "and back" "SELECT count(*) FROM txn WHERE category='TRAVEL'" 0
@@ -252,7 +252,7 @@ adb shell input keyevent HOME; sleep 2; adb shell "kill -9 \$(pidof $APP)"; slee
 late 3,210.00 301; check_now # No broadcast, as after the three hours.
 expect "found while Wally is closed" "SELECT count(*) FROM txn WHERE amountMinor=321000" 1
 check_now; expect "and only once" "SELECT count(*) FROM txn WHERE amountMinor=321000" 1
-adb shell am start -W -n $APP/.MainActivity; sleep 5; tap Transactions; late 4,321.00 302
+adb shell am start -W -n $APP/.MainActivity; sleep 5; tap Payments; late 4,321.00 302
 wait_for "4,321.00" || true; for _ in $(seq 8); do if screen | grep -qF "4,321.00"; then break; fi; sleep 5; done
 wait_for "4,321.00"; expect "found while Wally is open" "SELECT count(*) FROM txn WHERE amountMinor=432100" 1
 
@@ -262,6 +262,7 @@ adb shell am force-stop $APP; adb shell cmd alarm set-timezone "Etc/GMT$([ $H -g
 db "UPDATE monthly SET day=$(adb shell "date -d @\$((\$(date +%s) + 86400)) +%d" | tr -d '\r' | sed 's/^0//') WHERE name='Gym'"
 DAY=$(adb shell date +%d | tr -d '\r' | sed 's/^0//')
 adb shell "sed -i 's/name=\"startDay\" value=\"1\"/name=\"startDay\" value=\"$DAY\"/' /data/data/$APP/shared_prefs/wally.xml"
+adb shell "sed -i -e '/name=\"seenRecap\"/d' -e '/name=\"toldMonth\"/d' /data/data/$APP/shared_prefs/wally.xml" # On the 1st, the same month was already waved away above.
 adb shell cat /data/data/$APP/shared_prefs/wally.xml | grep -q startDay || adb shell "sed -i 's#</map>#<int name=\"startDay\" value=\"$DAY\" /></map>#' /data/data/$APP/shared_prefs/wally.xml"
 adb shell am start -W -n $APP/.MainActivity; sleep 3; adb shell input keyevent HOME; sleep 2; check_now
 notes | tee out/news.txt; grep -q "Gym is due tomorrow" out/news.txt || fail "No bill reminder"; grep -q "Your summary for" out/news.txt || fail "No summary notification"
@@ -315,12 +316,43 @@ RENT=$(db "SELECT category FROM category WHERE label='Rent' AND icon='key'"); ec
 scroll_to "Travel"; tap "Travel"; wait_for "Hide"; shot 47-edit-category; tap "Hide"; tap "Save"; sleep 1
 expect "a category can be hidden" "SELECT hidden FROM category WHERE category='TRAVEL'" 1
 top; shot 32-categories; adb shell input keyevent BACK; sleep 1
-tap Home; top; tap "Add expense"; wait_for "Amount in rupees"; type_in "Amount in rupees" 45000; type_in "Vendor" Landlord; adb shell input keyevent BACK; sleep 1; tap "Rent"; gone "Travel"; shot 33-add; tap "Save"; sleep 1
+tap Home; top; tap "Add expense or money in"; wait_for "Amount in rupees"; type_in "Amount in rupees" 45000; type_in "Vendor" Landlord; adb shell input keyevent BACK; sleep 1; tap "Rent"; gone "Travel"; shot 33-add; tap "Save"; sleep 1
 expect "and used" "SELECT amountMinor FROM txn WHERE category='$RENT'" 4500000
+
+echo "== Money in"
+tap Home; top; tap "Add expense or money in"; wait_for "Amount in rupees"; tap "Money in"; type_in "Amount in rupees" 50000; type_in "From" Salary; adb shell input keyevent BACK; sleep 1; gone "Category"; shot 70-money-in; tap "Save"; sleep 1
+expect "money in is saved as income" "SELECT type||merchant||category||(bank IS NULL) FROM txn WHERE amountMinor=5000000" "CREDITSalaryINCOME1"
+tap Payments; top; wait_for "+Rs 50,000"; echo "ok: and listed as money in"
+
+echo "== Splitting with friends"
+tap Split; wait_for "Share costs with friends"; shot 71-split-empty; tap "New group"; type_in "Group name" "Ella%strip"; type_in "Your name" Rehan; type_in "s name" Kamal; tap "Add"; type_in "s name" Nimali; adb shell input keyevent BACK; sleep 1; shot 72-new-group; tap "Save"; wait_for "No expenses yet"; shot 73-group-empty
+expect "the group has three people" "SELECT group_concat(name||isMe) FROM split_person" "Rehan1,Kamal0,Nimali0"
+add() { tap "Add shared expense"; wait_for "Paid by"; type_in "Amount in rupees" "$1"; type_in "What was it for" "$2"; adb shell input keyevent BACK; sleep 1; }
+add 9000 Dinner; wait_for "Rs 3,000"; shot 74-split-form; tap "Save"; wait_for "Who pays whom"
+expect "what I paid is added, with only my part counted" "SELECT amountMinor||' '||shareMinor||' '||(bank IS NULL) FROM txn WHERE merchant='Dinner'" "900000 300000 1"
+add 6000 "Van%shire"; PICK=head tap "Kamal"; tap "Save"; sleep 1
+expect "when a friend paid, my part is my spending" "SELECT amountMinor||coalesce(shareMinor,'-') FROM txn WHERE merchant='Van hire'" "200000-"
+add 8420.50 Groceries; scroll_to "Which payment was it?"; wait_for "Keells, "; shot 75-which-payment; tap "Save"; sleep 1
+expect "a bank payment is found and not added twice" "SELECT group_concat(merchant||shareMinor) FROM txn WHERE amountMinor=842050" "Keells280684"
+top; wait_for "Nimali pays you"; wait_for "Rs 7,806.83"; wait_for "Rs 1,806.83"; shot 76-group; tap "Totals"; wait_for "Their part"; shot 77-totals; adb shell input keyevent BACK; sleep 1
+tap "Kamal pays you"; wait_for "Record payment"; shot 78-settle; tap "Record payment"; sleep 2; gone "Kamal pays you"; wait_for "Kamal paid you"
+expect "settling up is recorded" "SELECT count(*)||sum(amountMinor) FROM split_expense WHERE settlement" "1180683"
+tap "Kamal paid you"; tap "Delete this payment"; wait_for "Kamal pays you"; tap "Undo"; sleep 2; gone "Kamal pays you"; echo "ok: a payment can be deleted and brought back"
+tap "Dinner"; wait_for "Shared expense"; adb shell input swipe 500 1500 500 900 300; tap "Percent"; type_in "You, percent" 50; type_in "Kamal, percent" 30; adb shell input keyevent BACK; sleep 1; wait_for "20% left to divide"; shot 79-percent; tap "Close"; tap "Leave"; sleep 1
+tap "Share with friends"; type_in "How to pay you" "Sample%sBank%s000"; adb shell input keyevent BACK; sleep 1; shot 80-share; tap "Picture"; sleep 5; shot 81-share-picture
+adb pull "/data/data/$APP/cache/shared/Ella trip.png" out/82-picture.png; echo "ok: a picture was made"; adb shell input keyevent BACK; sleep 2
+tap "Share with friends"; tap "Link"; sleep 5; shot 83-share-link
+LINK=$(screen | grep -oE 'split/#[A-Za-z0-9_-]+' | head -1 || true); echo "Link of ${#LINK} characters"
+node -e 'const g=require("./docs/split/split.js").decode(process.argv[1].split("#")[1]);console.log(g.name,g.people.join(),g.debts.length,g.lines.length)' "$LINK" | tee out/link.txt || true
+grep -q "Ella trip Rehan,Kamal,Nimali 1 4" out/link.txt || fail "The web page can't read the link"
+adb shell input keyevent BACK; sleep 2; adb shell input keyevent BACK; sleep 1; wait_for "You get back"; shot 84-split
+tap Payments; top; wait_for "Your part Rs 3,000"; shot 85-payments; tap "Dinner"; wait_for "Shared expense"; echo "ok: its payment leads to the shared expense"; tap "Close"; sleep 1
+scroll_to "PickMe"; tap "PickMe"; scroll_to "Split with friends"; shot 86-editor-split; tap "Split with friends"; wait_for "Ella trip"; wait_for "What was it for?"; shot 87-split-payment; tap "Save"; sleep 1
+expect "a bank payment can be split from the list" "SELECT shareMinor FROM txn WHERE merchant='PickMe' AND amountMinor=64000" 21334
 
 echo "== Backup"
 prefs() { adb shell cat /data/data/$APP/shared_prefs/wally.xml; }
-STATE="SELECT (SELECT count(*)||' '||sum(amountMinor)||' '||sum(coalesce(lkrMinor,0))||' '||sum(excluded)||' '||sum(occurredAt) FROM txn)||' '||(SELECT count(*)||min(label) FROM category)||' '||(SELECT count(*) FROM leave_out)||' '||(SELECT count(*) FROM vendor_rule)||' '||(SELECT count(*) FROM seen_sms)||' '||(SELECT sum(amountMinor) FROM category_limit)||' '||(SELECT group_concat(name) FROM monthly)||' '||(SELECT count(*) FROM review)||' '||(SELECT percent FROM goal)||' '||(SELECT sum(amountMinor) FROM income)"
+STATE="SELECT (SELECT count(*)||' '||sum(amountMinor)||' '||sum(coalesce(lkrMinor,0))||' '||sum(excluded)||' '||sum(occurredAt) FROM txn)||' '||(SELECT count(*)||min(label) FROM category)||' '||(SELECT count(*) FROM leave_out)||' '||(SELECT count(*) FROM vendor_rule)||' '||(SELECT count(*) FROM seen_sms)||' '||(SELECT sum(amountMinor) FROM category_limit)||' '||(SELECT group_concat(name) FROM monthly)||' '||(SELECT count(*) FROM review)||' '||(SELECT percent FROM goal)||' '||(SELECT sum(amountMinor) FROM income)||' '||(SELECT count(*)||' '||sum(shareMinor) FROM txn WHERE shareMinor NOT NULL)||' '||(SELECT count(*)||' '||sum(isMe) FROM split_person)||' '||(SELECT count(*)||' '||sum(amountMinor)||' '||sum(settlement)||' '||sum(ownTxn) FROM split_expense)||' '||(SELECT sum(paidMinor-2*owedMinor+3*weight) FROM split_part)||' '||(SELECT count(*) FROM split_expense e JOIN txn t ON t.id=e.txnId AND t.merchant IN (e.title,'Keells'))"
 FULL=$(db "$STATE"); echo "Now: $FULL"
 tap Settings; scroll_to "Backup"; tap "Backup"; wait_for "Save a backup"; shot 34-backup; tap "Save a backup"; wait_for "Set a backup password"
 type_in "Password" "test-pass-1"; adb shell input keyevent TAB; type_in "Same password again" "test-pass-1"; adb shell input keyevent BACK; sleep 1; shot 35-password; tap "Continue"
@@ -328,7 +360,7 @@ picker() { for _ in $(seq 15); do for L in "$@"; do if screen | grep -qiE "text=
 picker SAVE; wait_for "Backup saved"
 FILE=$(adb shell "find /sdcard/ -name 'wally-backup-*.wally' 2>/dev/null" | tr -d '\r' | head -1); echo "Saved as $FILE"; adb pull "$FILE" out/backup.wally
 test "$(head -c 8 out/backup.wally)" = WALLYBK1; if grep -qaiE 'keells|merchant' out/backup.wally; then echo "::error::The backup is readable"; exit 1; fi; echo "ok: the file is encrypted"
-db "DELETE FROM txn; DELETE FROM category; DELETE FROM leave_out; DELETE FROM vendor_rule; DELETE FROM seen_sms; DELETE FROM category_limit; DELETE FROM monthly; DELETE FROM review; DELETE FROM goal; DELETE FROM income"
+db "DELETE FROM txn; DELETE FROM category; DELETE FROM leave_out; DELETE FROM vendor_rule; DELETE FROM seen_sms; DELETE FROM category_limit; DELETE FROM monthly; DELETE FROM review; DELETE FROM goal; DELETE FROM income; DELETE FROM split_group; DELETE FROM split_person; DELETE FROM split_expense; DELETE FROM split_part"
 adb shell am force-stop $APP; adb shell pm revoke $APP android.permission.READ_SMS || true # So the inbox can't fill the gaps.
 adb shell am start -W -n $APP/.MainActivity; sleep 2; shot 46-welcome; if screen | grep -qF "by hand instead"; then tap "by hand instead"; fi
 tap Settings; scroll_to "Backup"; tap "Backup"; wait_for "Restore a backup"; tap "Restore a backup"; sleep 4; shot 36-picker; tap "wally-backup-"; wait_for "Restore this backup?"
@@ -350,7 +382,7 @@ adb shell "rm -rf /sdcard/Documents; mv /sdcard/Moved /sdcard/Documents; rm /sdc
 adb shell ls /sdcard/Documents | grep -q wally-weekly; prefs | grep -q 'name="backupFailed" value="false"' || fail "Wrong setting"; echo "ok: and recovers by itself"
 
 echo "== Theme"
-tap Settings; top; scroll_to "Theme"; tap "Theme"; tap "Dark"; tap "Done"; sleep 1; prefs | grep -q '"theme">DARK'; shot 41-settings-dark; tap Home; top; shot 10-dark; tap Transactions; shot 42-transactions-dark; tap Trends; shot 22-trends-dark
+tap Settings; top; scroll_to "Theme"; tap "Theme"; tap "Dark"; tap "Done"; sleep 1; prefs | grep -q '"theme">DARK'; shot 41-settings-dark; tap Home; top; shot 10-dark; tap Payments; shot 42-transactions-dark; tap Split; shot 88-split-dark; tap "Ella trip"; shot 89-group-dark; adb shell input keyevent BACK; sleep 1; tap Trends; shot 22-trends-dark
 adb shell cmd uimode night yes; tap Settings; scroll_to "Theme"; tap "Theme"; tap "Light"; tap "Done"; tap Home; top; shot 43-light-on-dark-phone; adb shell cmd uimode night no
 
 echo "== Lock"
@@ -359,9 +391,11 @@ top; shot 48-settings-locked; prefs | grep -q 'name="lock" value="true"' || fail
 adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity; sleep 4; adb shell input keyevent BACK; sleep 2 # Closes the keyboard.
 if ! screen | grep -qF "Wally is locked"; then adb shell input keyevent BACK; sleep 2; fi
 wait_for "Wally is locked"; gone "Settings"; gone "Rs "; shot 45-locked
-adb shell input keyevent HOME; sleep 2; if ! screen | grep -qF "Locked"; then adb shell input swipe 900 1000 100 1000 200; fi; wait_for "Locked"; gone "Left to spend"; echo "ok: the widget hides the amounts too"; shot 62-widget-locked; adb shell am start -W -n $APP/.MainActivity; sleep 3; adb shell input keyevent BACK; sleep 2; if ! screen | grep -qF "Wally is locked"; then adb shell input keyevent BACK; sleep 2; fi
-tap "Unlock"; sleep 3; adb shell input text 9999; adb shell input keyevent ENTER; sleep 3; gone "Transactions"; adb shell input text 1234; adb shell input keyevent ENTER; sleep 3; wait_for "Transactions"; echo "ok: only the right PIN opens it"
-adb shell input keyevent HOME; sleep 2; adb shell am start -W -n $APP/.MainActivity; sleep 2; wait_for "Transactions"; echo "ok: a short trip doesn't lock it"
-adb shell locksettings clear --old 1234; adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity; sleep 3; wait_for "Transactions"; echo "ok: without a screen lock nobody is shut out"
+adb shell input keyevent HOME; sleep 2; if ! screen | grep -qF "Hidden"; then adb shell input swipe 900 1000 100 1000 200; fi; wait_for "Hidden"; gone "Left to spend"; echo "ok: the widget hides the amounts too"; shot 62-widget-locked; tap "Tap to show"; sleep 3; adb shell input keyevent BACK; sleep 2; if ! screen | grep -qF "Wally is locked"; then adb shell input keyevent BACK; sleep 2; fi
+tap "Unlock"; sleep 3; adb shell input text 9999; adb shell input keyevent ENTER; sleep 3; gone "Payments"; adb shell input text 1234; adb shell input keyevent ENTER; sleep 3; wait_for "Show amounts on the widget?"; echo "ok: only the right PIN opens it"
+shot 63-widget-question; tap "Show amounts"; wait_for "Payments"; adb shell input keyevent HOME; sleep 2; if ! screen | grep -qF "Add expense"; then adb shell input swipe 900 1000 100 1000 200; fi; wait_for "Rs "; gone "Hidden"; echo "ok: after a yes the widget shows amounts although the lock is on"; shot 64-widget-shown; adb shell am start -W -n $APP/.MainActivity; sleep 2
+tap Settings; scroll_to "Show amounts on the widget"; echo "ok: and that can be changed in Settings"
+adb shell input keyevent HOME; sleep 2; adb shell am start -W -n $APP/.MainActivity; sleep 2; wait_for "Payments"; echo "ok: a short trip doesn't lock it"
+adb shell locksettings clear --old 1234; adb shell am force-stop $APP; adb shell am start -W -n $APP/.MainActivity; sleep 3; wait_for "Payments"; echo "ok: without a screen lock nobody is shut out"
 if [ $FAILED -gt 0 ]; then echo "::error::$FAILED checks failed"; exit 1; fi
 echo "All emulator checks passed" | tee out/result.txt

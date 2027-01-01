@@ -26,10 +26,12 @@ jobs:
           fi
       - name: Parser and logic tests
         run: ./gradlew :core:test --console=plain
+      - name: The web page for shared expenses reads what the app writes
+        run: node scripts/check-split-page.mjs core/build/split-sample.txt
       - name: Build the app, and other versions to test updating
         env:
           # The commit of the last release. Raise it after each release.
-          PREVIOUS_RELEASE: "03988cd"
+          PREVIOUS_RELEASE: "063f6af"
         run: |
           mkdir -p out
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --console=plain

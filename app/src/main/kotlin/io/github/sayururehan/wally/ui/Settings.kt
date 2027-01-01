@@ -89,12 +89,13 @@ fun SettingsScreen(vm: MainViewModel, ui: UiState, smsAllowed: Boolean, onPage: 
             Panel(padding = RowsPadding, gap = 0.dp) {
                 Item("Theme", icon = R.drawable.ic_theme, value = prefs.theme.label, onClick = { dialog = Dialog.THEME })
                 if (HomeWidget.canAdd(context)) Item(
-                    "Add a widget", if (prefs.lock) "For your home screen. It hides the amounts while the lock is on." else "What's left to spend, on your home screen", R.drawable.ic_home, opens = true, onClick = { HomeWidget.add(context) },
+                    "Add a widget", "What's left to spend, on your home screen", R.drawable.ic_home, opens = true, onClick = { HomeWidget.add(context) },
                 )
                 Toggle("Lock Wally", "Asks for your fingerprint, face or phone PIN, and hides Wally in the recent apps", prefs.lock, icon = R.drawable.ic_lock) { on ->
                     if (on && !lock.available()) dialog = Dialog.NO_SCREEN_LOCK
                     else lock.ask(if (on) "Turn on the lock" else "Turn off the lock") { ok -> if (ok) vm.setPrefs(vm.prefs.value.copy(lock = on)) }
                 }
+                if (prefs.lock) Toggle("Show amounts on the widget", "Anyone who can see your home screen can read them", prefs.widgetAmounts, icon = R.drawable.ic_home) { vm.setPrefs(prefs.copy(widgetAmounts = it)) }
                 Item("Backup", backupSummary(backup), R.drawable.ic_backup, opens = true, onClick = { onPage(Page.BACKUP) })
             }
         }
@@ -131,7 +132,7 @@ fun SettingsScreen(vm: MainViewModel, ui: UiState, smsAllowed: Boolean, onPage: 
                 })
                 Item("Font and icon licences", icon = R.drawable.ic_bills, opens = true, onClick = { dialog = Dialog.LICENCES })
             }
-            Note("Your transactions never leave this phone unless you save a backup.")
+            Note("Your payments never leave this phone unless you save a backup or share a group.")
         }
     }
 

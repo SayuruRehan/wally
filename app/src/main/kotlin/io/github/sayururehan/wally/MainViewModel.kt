@@ -34,14 +34,21 @@ import io.github.sayururehan.wally.data.Backup
 import io.github.sayururehan.wally.data.CategoryLimit
 import io.github.sayururehan.wally.data.CategoryRow
 import io.github.sayururehan.wally.data.Goal
+import io.github.sayururehan.wally.data.Group
 import io.github.sayururehan.wally.data.Income
 import io.github.sayururehan.wally.data.LeaveOut
 import io.github.sayururehan.wally.data.MonthlyEntry
 import io.github.sayururehan.wally.data.Prefs
 import io.github.sayururehan.wally.data.Review
 import io.github.sayururehan.wally.data.Seen
+import io.github.sayururehan.wally.data.Shared
+import io.github.sayururehan.wally.data.SplitExpense
+import io.github.sayururehan.wally.data.SplitGroup
+import io.github.sayururehan.wally.data.SplitPart
+import io.github.sayururehan.wally.data.SplitPerson
 import io.github.sayururehan.wally.data.Theme
 import io.github.sayururehan.wally.data.Txn
+import io.github.sayururehan.wally.net.Http
 import io.github.sayururehan.wally.update.Release
 import io.github.sayururehan.wally.update.Updater
 import java.io.IOException
@@ -54,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -101,7 +109,12 @@ data class UiState(
     /** A month that has just ended and whose summary the user hasn't seen. */
     val news: Period?,
     val seen: Seen,
-)
+    /** Groups of shared expenses, the one used last first. */
+    val groups: List<Group>,
+) {
+    /** The shared expense that a payment belongs to. */
+    val sharedBy: Map<Long, Shared> = groups.flatMap { it.shared }.mapNotNull { s -> s.expense.txnId?.let { it to s } }.toMap()
+}
 
 data class Plan(val incomes: List<Income>, val goals: List<Goal>, val limits: List<CategoryLimit>)
 
@@ -143,13 +156,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun returned() { if (leftAt > 0 && prefs.value.lock && SystemClock.elapsedRealtime() - leftAt > 60_000) locked.value = true }
 
     private class Choices(
-        val monthly: List<MonthlyEntry>, val plan: Plan, val away: Pair<Set<String>, Seen>, val categories: List<CategoryRow>, val leaveOuts: List<LeaveOut>,
+        val monthly: List<MonthlyEntry>, val plan: Plan, val away: Triple<Set<String>, Seen, List<Group>>, val categories: List<CategoryRow>, val leaveOuts: List<LeaveOut>,
     )
     private val plan = combine(repo.incomes, repo.goals, repo.limits, ::Plan)
 
-    val state = combine(repo.txns, repo.reviews, settings.prefs, month, combine(repo.monthly, plan, combine(settings.dismissed, settings.seen, ::Pair), repo.categories, repo.leaveOuts, ::Choices)) { txns, reviews, prefs, m, choices ->
+    val state = combine(repo.txns, repo.reviews, settings.prefs, month, combine(repo.monthly, plan, combine(settings.dismissed, settings.seen, repo.groups, ::Triple), repo.categories, repo.leaveOuts, ::Choices)) { txns, reviews, prefs, m, choices ->
         val plan = choices.plan
-        val (dismissed, seen) = choices.away
+        val (dismissed, seen, groups) = choices.away
         val today = LocalDate.now()
         val current = Period.of(today, prefs.startDay)
         val shown = m?.let { Period(it, prefs.startDay) } ?: current
@@ -172,6 +185,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             unnamed = Transfers.unnamed(txns),
             news = Recaps.ready(current, today) { p -> trends.any { it.period == p && it.total > 0 } }?.takeIf { it.start.toString() != seen.recap },
             seen = seen,
+            groups = groups,
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -208,6 +222,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun open(i: Intent) { Open.entries.firstOrNull { it.action == i.action }?.let { opening.value = it } }
 
     fun sawSummary(p: Period) = settings.saveSeen(settings.seen.value.copy(recap = p.start.toString()))
+    var payNote by settings::payNote
+    fun saveGroup(g: SplitGroup, people: List<SplitPerson>, done: (Long) -> Unit) = viewModelScope.launch {
+        val id = repo.saveGroup(g, people)
+        state.first { s -> s?.groups.orEmpty().any { it.id == id } } // So that it is there when the screen for it opens.
+        done(id)
+    }
+    fun deleteGroup(g: Group) = viewModelScope.launch { repo.deleteGroup(g); say("Deleted ${g.name}") { repo.putBack(g) } }
+    /** [payment] is the entry among the user's payments that this was paid with, if there is one. */
+    fun saveShared(e: SplitExpense, parts: List<SplitPart>, payment: Long?) = viewModelScope.launch {
+        repo.saveShared(e, parts, payment)
+        if (e.settlement) say("Payment recorded")
+        wally.limitAlerts.check(notify = false)
+    }
+    fun deleteShared(s: Shared) = viewModelScope.launch {
+        val t = repo.deleteShared(s)
+        say(if (s.expense.settlement) "Deleted the payment" else "Deleted ${s.expense.title}") { repo.putBackShared(s, t) }
+    }
+    /** Shares a link to the web page, after making sure that friends will find something there. */
+    fun withPage(share: () -> Unit) = viewModelScope.launch {
+        // Without a connection there is no telling, and the link will only be opened later.
+        val there = try { withContext(Dispatchers.IO) { Http.exists(BuildConfig.SPLIT_PAGE) } } catch (_: IOException) { true }
+        if (there) share() else say("The web page for links isn't online yet. Send the picture or message instead.")
+    }
+
     fun skipNames() = settings.saveSeen(settings.seen.value.copy(namesUpTo = System.currentTimeMillis()))
     fun sawDelayNote() = settings.saveSeen(settings.seen.value.copy(delayNote = true))
 
@@ -231,6 +269,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (p.startDay != before.startDay) month.value = null
+        if (p.lock != before.lock || p.widgetAmounts != before.widgetAmounts) wally.scope.launch { HomeWidget.update(wally) }
         if (p.startDay != before.startDay || p.countCash != before.countCash) viewModelScope.launch {
             repo.carryBudget(Period.of(LocalDate.now(), before.startDay), Period.of(LocalDate.now(), p.startDay))
             wally.limitAlerts.check(notify = false)

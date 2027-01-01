@@ -48,4 +48,15 @@
 - Names typed by the user are never cleaned up by a later version.
 - Transfers to a known payee can be monthly payments. They need three in a row, like most vendors, unless their category usually bills monthly.
 - Bills are announced once, up to 2 days ahead, between 8:00 and 22:00. The summary of a month is announced once, in the first 10 days after it.
-- The widget shows no amounts while the lock is on.
+- The widget shows no amounts while the lock is on, unless the user allows it. Tapping it asks them.
+
+## Shared expenses
+
+- Friends never need Wally, so sharing is one-way: the user keeps the group, and friends get a picture, a link or a text. Nothing syncs.
+- A link carries the whole group after the `#`, packed with deflate and base64url. `Statement.kt` writes it and `docs/split/split.js` reads it, and CI checks one against the other. Links stay under 4,000 characters by leaving out the oldest expenses, never the totals or debts.
+- The page unpacks the data itself, because older iPhones can't. It adds names as plain text only, and its policy blocks every connection.
+- Amounts are rupees in whole cents. What doesn't divide goes to whoever was rounded down the most, and always adds up.
+- Debts are the fewest payments a simple method finds: equal amounts first, then the largest debt to the largest credit. A group can turn this off and settle only between people who shared an expense.
+- `Txn.shareMinor` is the user's own part. If they paid, the payment stands with its full amount and counts for the part. If a friend paid, Wally adds an entry with the part. A settlement linked to a transfer or deposit is left out on both sides.
+- If the user paid, a bank payment of the same amount within 7 days is offered, and the nearest is chosen unless they say otherwise.
+- An entry that Wally added for a shared expense is changed in the group, not in Payments. Deleting a group leaves the payments as they are.

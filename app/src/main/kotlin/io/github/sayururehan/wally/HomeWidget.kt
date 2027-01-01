@@ -32,8 +32,9 @@ class HomeWidget : AppWidgetProvider() {
             fun fill(label: String, amount: String, detail: String) {
                 views.setTextViewText(R.id.label, label); views.setTextViewText(R.id.amount, amount); views.setTextViewText(R.id.detail, detail)
             }
-            // The lock would mean little if the figures were on the home screen.
-            if (wally.settings.prefs.value.lock) fill("Wally", "Locked", "Tap to open")
+            // Someone who locks Wally may not want its figures on the home screen, so they decide.
+            val hidden = wally.settings.prefs.value.run { lock && !widgetAmounts }
+            if (hidden) fill("Wally", "Hidden", "Tap to show")
             else {
                 val (month, budget) = wally.repository.standing()
                 fun rs(minor: Long) = Money.format(minor, cents = false)
@@ -47,7 +48,7 @@ class HomeWidget : AppWidgetProvider() {
                 }
             }
             fun opens(what: Open?) = PendingIntent.getActivity(context, 0, MainActivity.intent(context, what), PendingIntent.FLAG_IMMUTABLE)
-            views.setOnClickPendingIntent(R.id.widget, opens(null))
+            views.setOnClickPendingIntent(R.id.widget, opens(if (hidden) Open.WIDGET else null))
             views.setOnClickPendingIntent(R.id.add, opens(Open.ADD))
             manager.updateAppWidget(name(context), views)
         }

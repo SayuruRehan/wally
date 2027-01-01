@@ -57,7 +57,6 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val shortDay = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private const val TOP = 5
 
 @Composable

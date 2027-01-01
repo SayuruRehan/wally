@@ -18,6 +18,8 @@ interface Spend {
     val category: Category
     val occurredAt: Long
     val excluded: Boolean
+    /** The user's own part, if they shared this with friends. Null if it is all theirs. */
+    val shareMinor: Long? get() = null
 }
 
 data class Slice<T>(val key: T, val minor: Long, val count: Int)
@@ -39,7 +41,7 @@ data class MonthSummary(
 object Spending {
     /** Rupees this adds to spending: negative for refunds, zero for what doesn't count. */
     fun countedMinor(t: Spend, countCash: Boolean): Long {
-        val value = t.lkrMinor ?: return 0
+        val value = t.shareMinor ?: t.lkrMinor ?: return 0
         if (t.excluded) return 0
         return when (t.type) {
             TxnType.PURCHASE, TxnType.TRANSFER_OUT -> value
@@ -83,7 +85,7 @@ object Spending {
             byMerchant = slices { it.merchant },
             byDay = days.toList(),
             missingLkr = here.count { (t, _) ->
-                t.lkrMinor == null && !t.excluded && t.type != TxnType.CREDIT && t.type != TxnType.DECLINED
+                t.lkrMinor == null && t.shareMinor == null && !t.excluded && t.type != TxnType.CREDIT && t.type != TxnType.DECLINED
             },
         )
     }

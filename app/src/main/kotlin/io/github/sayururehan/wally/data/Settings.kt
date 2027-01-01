@@ -29,9 +29,11 @@ data class Prefs(
     val billReminders: Boolean,
     /** Say when a month is over and its summary is ready. */
     val monthSummary: Boolean,
+    /** Show amounts on the home screen widget even while the lock is on. */
+    val widgetAmounts: Boolean,
 )
 
-/** What the user has already looked at or waved away on Home and Transactions. */
+/** What the user has already looked at or waved away on Home and Payments. */
 data class Seen(
     /** The first day of the last month whose summary was opened or dismissed. */
     val recap: String?,
@@ -59,7 +61,7 @@ class Settings(context: Context) {
             sp.getBoolean("countCash", true), sp.getBoolean("checkUpdates", true), sp.getBoolean("convertForeign", true),
             sp.getString("bankCharge", null)?.toDoubleOrNull() ?: Rates.DEFAULT_CHARGE, sp.getInt("startDay", 1), sp.getBoolean("paymentAlerts", true),
             Theme.entries.firstOrNull { it.name == sp.getString("theme", null) } ?: Theme.SYSTEM, sp.getBoolean("lock", false),
-            sp.getBoolean("billReminders", true), sp.getBoolean("monthSummary", true),
+            sp.getBoolean("billReminders", true), sp.getBoolean("monthSummary", true), sp.getBoolean("widgetAmounts", false),
         ),
     )
     val prefs: StateFlow<Prefs> = state
@@ -70,7 +72,7 @@ class Settings(context: Context) {
             putBoolean("convertForeign", p.convertForeign); putString("bankCharge", p.bankCharge.toString())
             putInt("startDay", p.startDay); putBoolean("paymentAlerts", p.paymentAlerts)
             putString("theme", p.theme.name); putBoolean("lock", p.lock)
-            putBoolean("billReminders", p.billReminders); putBoolean("monthSummary", p.monthSummary)
+            putBoolean("billReminders", p.billReminders); putBoolean("monthSummary", p.monthSummary); putBoolean("widgetAmounts", p.widgetAmounts)
         }
         state.value = p
     }
@@ -113,6 +115,11 @@ class Settings(context: Context) {
     var scannedTo: Long
         get() = sp.getLong("scannedTo", 0)
         set(v) = sp.edit { putLong("scannedTo", v) }
+
+    /** How friends can pay the user, in their own words. Goes along when they share a group. */
+    var payNote: String
+        get() = sp.getString("payNote", null).orEmpty()
+        set(v) = sp.edit { putString("payNote", v) }
 
     /** The app version whose vendor clean-up has been applied to stored entries. */
     var cleanedBy: Int

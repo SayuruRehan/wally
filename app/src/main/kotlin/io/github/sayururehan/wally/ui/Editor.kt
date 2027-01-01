@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,8 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,7 +26,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -49,19 +47,21 @@ import io.github.sayururehan.wally.core.Merchants
 import io.github.sayururehan.wally.core.Money
 import io.github.sayururehan.wally.core.Transfers
 import io.github.sayururehan.wally.core.TxnType
+import io.github.sayururehan.wally.core.Statement.Companion.money
 import io.github.sayururehan.wally.data.Review
+import io.github.sayururehan.wally.data.Shared
 import io.github.sayururehan.wally.data.Txn
-import io.github.sayururehan.wally.dayOf
-import io.github.sayururehan.wally.zone
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
 
 /** Edits [old], turns [review] into an entry, or with neither adds a new one. */
 @Composable
-fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave: (Txn, Boolean, Boolean?) -> Unit, onDelete: (Txn) -> Unit) {
+fun Editor(
+    old: Txn?, review: Review?, ui: UiState, /** The shared expense this belongs to. */ shared: Shared?, onClose: () -> Unit, onSplit: () -> Unit,
+    onSave: (Txn, Boolean, Boolean?) -> Unit, onDelete: (Txn) -> Unit,
+) {
     val names = ui.categories
     val fromBank = old?.bank != null
+    val wasReceived = old?.type == TxnType.CREDIT
+    val canSwitch = old == null || (!fromBank && shared == null && old.shareMinor == null && (old.type == TxnType.PURCHASE || wasReceived))
     val isMonthly = old != null && ui.monthly.any { it.merchantKey == Transfers.payeeKey(old) }
     val firstCategory = old?.category ?: Category.FOOD
     val oldRupees = old?.lkrMinor?.let(Money::plain).orEmpty()
@@ -80,7 +80,9 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
         mutableStateOf(old == null || !Merchants.isCatchAll(old.merchantKey))
     }
     var at by rememberSaveable { mutableLongStateOf(openedAt) }
-    var pickingDate by rememberSaveable { mutableStateOf(false) }
+    // Only entries without a bank message can change between the two, because a bank says which it is.
+    var received by rememberSaveable { mutableStateOf(wasReceived) }
+    var countShare by rememberSaveable { mutableStateOf(old?.shareMinor != null) }
     var leaving by rememberSaveable { mutableStateOf(false) }
 
     val foreign = old != null && old.currency != "LKR"
@@ -89,7 +91,8 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
     val valid = name.isNotBlank() && minor != null && (!foreign || rupees.isBlank() || rupeeMinor != null)
     val vendorChanged = fromBank && (name.trim() != old?.merchant || category != old?.category || excluded != old?.excluded)
     val changed = name != old?.merchant.orEmpty() || amount != oldAmount || rupees != oldRupees || category != firstCategory ||
-        note != old?.note.orEmpty() || excluded != (old?.excluded ?: false) || monthly != isMonthly || at != openedAt
+        note != old?.note.orEmpty() || excluded != (old?.excluded ?: false) || monthly != isMonthly || at != openedAt ||
+        received != wasReceived || countShare != (old?.shareMinor != null)
 
     fun close() { if (changed) leaving = true else onClose() }
     BackHandler { close() }
@@ -108,7 +111,8 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
         )).copy(
             amountMinor = minor!!, lkrMinor = lkr, lkrEstimated = stillEstimated && lkr != null, merchant = vendor,
             merchantKey = if (fromBank) old!!.merchantKey else Merchant.keyOf(vendor),
-            category = category, occurredAt = at, note = note.trim(), excluded = excluded,
+            category = if (received && !wasReceived) Category.INCOME else category, occurredAt = at, note = note.trim(), excluded = excluded,
+            type = if (!canSwitch) old!!.type else if (received) TxnType.CREDIT else TxnType.PURCHASE, shareMinor = old?.shareMinor?.takeIf { countShare },
         )
         onSave(t, vendorChanged && forVendor, monthly.takeIf { it != isMonthly })
     }
@@ -116,7 +120,7 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
     Scaffold(
         topBar = {
             TopAppBar(
-                { Text(if (old == null) "Add expense" else old.type.label) },
+                { Text(if (old != null) old.type.label else if (received) "Add money in" else "Add expense") },
                 navigationIcon = { IconButton(::close) { Ic(R.drawable.ic_close, "Close") } },
                 actions = { if (old != null) IconButton({ onDelete(old) }) { Ic(R.drawable.ic_delete, "Delete") } },
             )
@@ -133,6 +137,10 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             review?.let { Panel { Text(it.body) } }
+            if (canSwitch) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Spent", !received, R.drawable.ic_up_arrow) { received = false; if (category == Category.INCOME) category = Category.FOOD }
+                Chip("Money in", received, R.drawable.ic_down_arrow) { received = true }
+            }
             OutlinedTextField(
                 amount, { amount = it }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
                 label = { Text(if (foreign) "Amount in ${old!!.currency}" else "Amount in rupees") }, singleLine = true,
@@ -150,18 +158,18 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
             )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(
-                    name, { name = it }, Modifier.fillMaxWidth(), label = { Text(if (old?.type == TxnType.TRANSFER_OUT) "Paid to" else "Vendor") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+                    name, { name = it }, Modifier.fillMaxWidth(), label = { Text(if (received) "From" else if (old?.type == TxnType.TRANSFER_OUT) "Paid to" else "Vendor") }, singleLine = true, shape = MaterialTheme.shapes.medium,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
                 )
                 // Places the user has paid before, most often first, so most entries need only an amount and a tap.
                 if (old == null) {
-                    val known = remember(ui.txns) {
-                        ui.txns.filter { it.type == TxnType.PURCHASE && !Merchants.isCatchAll(it.merchantKey) }.groupBy { it.merchant }.entries.sortedByDescending { it.value.size }.map { it.key to it.value.first().category }
+                    val known = remember(ui.txns, received) {
+                        ui.txns.filter { it.type == (if (received) TxnType.CREDIT else TxnType.PURCHASE) && !Merchants.isCatchAll(it.merchantKey) }.groupBy { it.merchant }.entries.sortedByDescending { it.value.size }.map { it.key to it.value.first().category }
                     }
                     val typed = name.trim()
                     val offers = known.filter { it.first.contains(typed, true) && !it.first.equals(typed, true) }.take(if (typed.isEmpty()) 4 else 3)
                     if (offers.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        offers.forEach { (vendor, usual) -> Chip(vendor, false) { name = vendor; if (!categoryPicked) category = usual } }
+                        offers.forEach { (vendor, usual) -> Chip(vendor, false) { name = vendor; if (!categoryPicked && !received) category = usual } }
                     }
                 }
             }
@@ -172,52 +180,32 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
                     offers.forEach { p -> Chip(p.name, false) { name = p.name; if (!categoryPicked) category = p.category } }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Income has no categories of its own, so there is nothing to choose.
+            if (!received || fromBank) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Category", style = MaterialTheme.typography.titleSmall)
                 val offered = names.all.filter { it.category == category || (!it.hidden && (it.category != Category.INCOME || old?.type == TxnType.CREDIT)) }
                 CategoryChips(offered, setOf(category)) { category = it; categoryPicked = true }
             }
+            if (old != null) SplitPanel(ui, old, shared, countShare, { countShare = it }) {
+                // Saves first, so that nothing typed here is lost.
+                if (changed && valid) save() else onClose()
+                onSplit()
+            }
             if (vendorChanged) Panel(padding = RowsPadding) { Toggle("Do this for every ${old!!.merchant} payment", "Past and future ones", forVendor) { forVendor = it } }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Date", style = MaterialTheme.typography.titleSmall)
-                val today = LocalDate.now()
-                val day = dayOf(at)
-                fun set(d: LocalDate) { at = Instant.ofEpochMilli(at).atZone(zone).with(d).toInstant().toEpochMilli() }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (old == null) {
-                        Chip("Today", day == today) { set(today) }
-                        Chip("Yesterday", day == today.minusDays(1)) { set(today.minusDays(1)) }
-                    }
-                    val other = old != null || day < today.minusDays(1)
-                    Chip(if (other) dayLabel(day) else "Another day", other && old == null, R.drawable.ic_calendar) { pickingDate = true }
-                }
+                DateChips(at, quick = old == null) { at = it }
             }
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Note (optional)") }, shape = MaterialTheme.shapes.medium)
             if (old != null) Panel(padding = RowsPadding, gap = 0.dp) {
-                if (old.type == TxnType.PURCHASE || (old.type == TxnType.TRANSFER_OUT && Transfers.payeeKey(old.copy(merchant = name)) != null)) Toggle("Monthly payment", "A subscription, rent or another regular bill", monthly) { monthly = it }
-                Toggle("Leave out of my spending", "Such as a card bill, or money moved to your own account", excluded) { excluded = it }
+                if ((old.type == TxnType.PURCHASE && !received) || (old.type == TxnType.TRANSFER_OUT && Transfers.payeeKey(old.copy(merchant = name)) != null)) Toggle("Monthly payment", "A subscription, rent or another regular bill", monthly) { monthly = it }
+                if (received) Toggle("Don't count as income", "Such as money from your own account, or a loan", excluded) { excluded = it }
+                else Toggle("Leave out of my spending", "Such as a card bill, or money moved to your own account", excluded) { excluded = it }
             }
             if (fromBank) Note(old!!.bank + old.account?.let { ", ending $it" }.orEmpty())
         }
     }
 
-    if (pickingDate) {
-        // The picker works in UTC days, so convert there and back without shifting the date.
-        val picker = rememberDatePickerState(dayOf(at).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
-        DatePickerDialog(
-            { pickingDate = false },
-            confirmButton = {
-                LinkButton("OK") {
-                    picker.selectedDateMillis?.let { ms ->
-                        val day: LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
-                        at = Instant.ofEpochMilli(at).atZone(zone).with(day).toInstant().toEpochMilli()
-                    }
-                    pickingDate = false
-                }
-            },
-            dismissButton = { LinkButton("Cancel") { pickingDate = false } },
-        ) { DatePicker(picker) }
-    }
     if (leaving) AlertDialog(
         { leaving = false },
         title = { Text("Leave without saving?") },
@@ -225,4 +213,22 @@ fun Editor(old: Txn?, review: Review?, ui: UiState, onClose: () -> Unit, onSave:
         confirmButton = { LinkButton("Leave") { onClose() } },
         dismissButton = { LinkButton("Keep editing") { leaving = false } },
     )
+}
+
+/** Whether friends share this payment. */
+@Composable
+private fun SplitPanel(ui: UiState, t: Txn, shared: Shared?, countShare: Boolean, onCountShare: (Boolean) -> Unit, onSplit: () -> Unit) {
+    val value = t.lkrMinor
+    val share = t.shareMinor
+    when {
+        shared != null && shared.expense.settlement -> Note("This settles shared expenses in ${ui.groups.firstOrNull { it.id == shared.expense.groupId }?.name}.")
+        shared != null -> Panel(padding = RowsPadding) {
+            Item("Split in ${ui.groups.firstOrNull { it.id == shared.expense.groupId }?.name}", share?.let { "Your part is ${money(it)}" }, R.drawable.ic_split, opens = true, onClick = onSplit)
+        }
+        // The group is gone, but its payments stay as they were.
+        share != null -> Panel(padding = RowsPadding) { Toggle("Count only my part", value?.let { "${money(share)} of ${money(it)}" }, countShare, icon = R.drawable.ic_split, onChange = onCountShare) }
+        value != null && !t.excluded && t.type in setOf(TxnType.PURCHASE, TxnType.TRANSFER_OUT, TxnType.WITHDRAWAL) -> Panel(padding = RowsPadding) {
+            Item("Split with friends", "So only your part counts as your spending", R.drawable.ic_split, opens = true, onClick = onSplit)
+        }
+    }
 }
